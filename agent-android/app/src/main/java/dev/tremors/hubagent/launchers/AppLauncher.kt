@@ -31,7 +31,10 @@ class AppLauncher : BaseLauncher {
     override fun launch(ctx: Context, cmd: PlayCommand): LaunchResult {
         val pkg = cmd.targetPackage ?: return LaunchResult.Error("no package in command")
         val pm = ctx.packageManager
-        val launchIntent = pm.getLaunchIntentForPackage(pkg)
+        // Beaucoup d'apps Android TV n'ont que la categorie LEANBACK_LAUNCHER : pour
+        // elles getLaunchIntentForPackage renvoie null alors que l'app est bien la.
+        val launchIntent = pm.getLeanbackLaunchIntentForPackage(pkg)
+            ?: pm.getLaunchIntentForPackage(pkg)
             ?: return LaunchResult.AppNotInstalled(pkg)
 
         // Niveau 1 : l'app a publié une URI de média, on tente de l'ouvrir chez elle.

@@ -62,6 +62,11 @@ export interface ProgressItem {
   iptv_stream_id?: string
   iptv_type?: string
   iptv_ext?: string
+  // Média repéré via MediaSession, donc lancé hors Hub : on ne connaît que l'app qui
+  // jouait, et parfois l'URI du média qu'elle publiait. Suffit pour la relancer.
+  package?: string
+  media_uri?: string
+  media_id?: string
   position: number
   duration: number
   percent: number
@@ -356,6 +361,10 @@ export interface PlayIntent {
   iptv_ext?: string
   external_url?: string
   external_platform?: string
+  // Reprise d'un média repéré via MediaSession : l'app à rouvrir, et l'URI du média
+  // quand elle est connue (sinon l'app reprend d'elle-même, sans garantie).
+  target_package?: string
+  media_uri?: string
   spotify_uri?: string
   spotify_device_id?: string
   title?: string

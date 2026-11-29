@@ -30,6 +30,11 @@ data class PlayCommand(
     val iptvContainer: String?,      // conteneur réel (mkv/mp4/ts...) → MIME précis
     val externalUrl: String?,        // Netflix/Disney+/... deep link
     val externalPlatform: String?,   // "netflix" | "disney+" | ...
+    // Reprise d'un média repéré via MediaSession, donc lancé hors Hub : on connaît le
+    // package et parfois l'URI du média. Aucun launcher spécialisé ne sait les traiter,
+    // d'où AppLauncher en dernier recours.
+    val targetPackage: String?,
+    val mediaUri: String?,
     val player: String? = null,      // lecteur IPTV préféré : auto/mxplayer/vlc/tivimate
     val resumeMs: Long = 0,          // position de départ (transfert « continuer sur… »/reprise)
     val requester: String
@@ -48,6 +53,8 @@ data class PlayCommand(
             iptvContainer = json.optString("iptv_container").ifEmpty { null },
             externalUrl = json.optString("external_url").ifEmpty { null },
             externalPlatform = json.optString("external_platform").ifEmpty { null },
+            targetPackage = json.optString("package").ifEmpty { null },
+            mediaUri = json.optString("media_uri").ifEmpty { null },
             player = json.optString("player").ifEmpty { null } ?: config?.iptvPlayer?.ifEmpty { null },
             resumeMs = json.optLong("resume_ms", 0),
             requester = json.optString("requester", "unknown")
@@ -110,6 +117,7 @@ fun buildMediaUpdate(
     state: String, app: String?, title: String?,
     positionMs: Long, durationMs: Long, seekable: Boolean, pkg: String?,
     art: String? = null, volume: Int = -1, muted: Boolean = false,
+    mediaUri: String? = null, mediaId: String? = null,
 ): String = JSONObject().apply {
     put("type", "media")
     put("state", state)
@@ -119,6 +127,10 @@ fun buildMediaUpdate(
     put("duration", durationMs)
     put("seekable", seekable)
     pkg?.let { put("package", it) }
+    // Poignée de relecture, quand l'app la publie : permet au Hub de reprendre CE
+    // média plus tard, au lieu de seulement rouvrir l'app et espérer.
+    mediaUri?.let { put("media_uri", it) }
+    mediaId?.let { put("media_id", it) }
     art?.let { put("art", it) }
     if (volume >= 0) put("volume", volume)
     put("muted", muted)

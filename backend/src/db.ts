@@ -525,6 +525,15 @@ export async function initDb() {
   try { await db.execute("ALTER TABLE playlist_items ADD COLUMN IF NOT EXISTS season INTEGER") } catch {}
   try { await db.execute("ALTER TABLE playlist_items ADD COLUMN IF NOT EXISTS episode INTEGER") } catch {}
 
+  // Identité de relecture d'un média lancé HORS Hub (Netflix, Crunchyroll, YouTube…).
+  // Sans ça, « Reprendre » affichait la ligne mais n'avait rien pour relancer : les
+  // colonnes plex_id/iptv_*/external_url ne sont remplies que par /play. Le package
+  // vient de la MediaSession (toujours connu), media_uri/media_id seulement quand
+  // l'app les expose — c'est ce qui sépare « rouvrir l'app » de « reprendre CE média ».
+  for (const c of ['package TEXT', 'media_uri TEXT', 'media_id TEXT']) {
+    try { await db.execute(`ALTER TABLE playback_progress ADD COLUMN IF NOT EXISTS ${c}`) } catch {}
+  }
+
   // Trace du dernier push vers Trakt (pastille « déjà poussée » + lien vers la liste).
   try { await db.execute("ALTER TABLE playlists ADD COLUMN IF NOT EXISTS trakt_list_url TEXT") } catch {}
   try { await db.execute("ALTER TABLE playlists ADD COLUMN IF NOT EXISTS trakt_pushed_at BIGINT") } catch {}

@@ -247,6 +247,10 @@ const PlaySchema = z.object({
   iptv_ext: z.string().nullable().optional().transform(v => v ?? undefined),  // container_extension (series episode)
   external_url: z.string().nullable().optional().transform(v => v ?? undefined),
   external_platform: z.string().nullable().optional().transform(v => v ?? undefined),
+  // Reprise d'un média repéré via MediaSession : aucune source pilotée par le Hub,
+  // juste l'app qui jouait (et parfois l'URI du média qu'elle publiait).
+  target_package: z.string().nullable().optional().transform(v => v ?? undefined),
+  media_uri: z.string().nullable().optional().transform(v => v ?? undefined),
   // Spotify : ref_id de l'item = URI (spotify:playlist:… / spotify:album:… / spotify:track:…)
   spotify_uri: z.string().nullable().optional().transform(v => v ?? undefined),
   spotify_device_id: z.string().nullable().optional().transform(v => v ?? undefined),  // cible Connect (Echo/Shield…)
@@ -362,7 +366,7 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
     work_id, tmdb_id, imdb_id, year, iptv_season, iptv_episode, preferred_lang } = input
   // Mutables : le fallback historique (catalog_id synthetique introuvable en catalog)
   // peut reconstituer ces champs depuis playback_progress avant la resolution.
-  let { iptv_type, iptv_ext, external_url, external_platform, thumb } = input
+  let { iptv_type, iptv_ext, external_url, external_platform, thumb, target_package, media_uri } = input
 
   // 0. Spotify : flux à part — contrôle Spotify Connect via Web API, pas le catalogue
   //    ni l'agent WS. Le token « suit le profil actif » : on lit avec le compte du
@@ -412,6 +416,14 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
       type: (iptv_type === 'vod' ? 'vod' : iptv_type === 'series' ? 'episode' : 'live_channel') as any,
       tivimate_id: iptv_stream_id,
     } as CatalogEntry
+  } else if (target_package) {
+    // Rien à résoudre : le média n'appartient à aucune source du Hub, on se contente
+    // de rouvrir l'app (et de viser l'URI du média si on en a une).
+    entry = {
+      id: `app:${target_package}`,
+      title: title ?? target_package,
+      type: 'movie',
+    } as CatalogEntry
   } else if (catalog_id) {
     const { rows } = await db.execute({ sql: 'SELECT * FROM catalog WHERE id = ?', args: [catalog_id] })
     entry = (rows[0] as any) ?? null
@@ -444,6 +456,16 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
           } as CatalogEntry
           external_url = String(pr.external_url)
           external_platform = pr.external_platform ? String(pr.external_platform) : undefined
+        } else if (pr.package) {
+          // Ligne posée par la MediaSession d'une app lancée hors Hub : pas de source
+          // à résoudre, on relance l'app elle-même.
+          entry = {
+            id: catalog_id,
+            title: pr.title ?? title ?? String(pr.package),
+            type: 'movie',
+          } as CatalogEntry
+          target_package = String(pr.package)
+          media_uri = pr.media_uri ? String(pr.media_uri) : media_uri
         }
         if (entry && pr.thumb && !thumb) thumb = String(pr.thumb)
       }
@@ -494,6 +516,9 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
   const { rows: devRows } = await db.execute({ sql: 'SELECT capabilities FROM devices WHERE id = ?', args: [target_device_id] })
   const caps = JSON.parse(devRows[0].capabilities as string)
   let resolved_app: AppId = app as AppId
+  // Reprise générique : la cible est l'app elle-même, aucune capacité à chercher
+  // (et surtout pas le repli 'plex', qui enverrait sur le mauvais chemin).
+  if (target_package) resolved_app = 'app'
   if (!resolved_app) {
     const cap = caps.find((c: any) => c.can_receive.includes(entry!.type))
     resolved_app = cap?.app ?? 'plex'
@@ -657,7 +682,7 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
 
   // App externe (Netflix, Disney+, etc.) : on force app=external pour que l'agent
   // route vers le ExternalUrlLauncher (deep link Intent ACTION_VIEW).
-  const finalApp: AppId = external_url ? 'external' : resolved_app
+  const finalApp: AppId = external_url ? 'external' : (target_package ? 'app' : resolved_app)
 
   // Lecteur IPTV : réglage du device (auto/justplayer/mxplayer/vlc/tivimate),
   // surchargé par le lecteur par défaut du profil courant s'il en a un.
@@ -674,7 +699,8 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
 
   // Position de départ (transfert/reprise) : seulement pour les flux seekable (pas le
   // live, et les deep links externes reprennent via leur propre compte → ignoré).
-  const startMs = (resume_position_ms != null && finalApp !== 'external' && resolvedIptvType !== 'live')
+  // ('app' est exclu comme 'external' : on ne fait que rouvrir, l'app reprend seule.)
+  const startMs = (resume_position_ms != null && finalApp !== 'external' && finalApp !== 'app' && resolvedIptvType !== 'live')
     ? Math.max(0, Math.round(resume_position_ms)) : 0
 
   const cmd: WsPlayCommand = {
@@ -689,6 +715,8 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
     iptv_container: iptvContainer,
     external_url: external_url ?? undefined,
     external_platform: external_platform ?? undefined,
+    package: target_package ?? undefined,
+    media_uri: media_uri ?? undefined,
     player: iptvPlayer,
     resume_ms: startMs > 0 ? startMs : undefined,
     requester: requester as RequesterType
@@ -713,8 +741,10 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
     args: [entry.id, entry.title, resolved_app, thumbUrl ?? null, Date.now(), target_device_id]
   })
 
-  // Socle « continuer sur… ». Le live n'est pas suivi (rien à reprendre).
-  if (resolvedIptvType !== 'live') {
+  // Socle « continuer sur… ». Le live n'est pas suivi (rien à reprendre), et une
+  // reprise 'app' non plus : sa ligne vient des ticks MediaSession, l'écraser ici la
+  // remettrait à position 0 et la ferait disparaître de « Reprendre ».
+  if (resolvedIptvType !== 'live' && finalApp !== 'app') {
     await upsertProgressOnLaunch(entry.id, {
       catalogId: entry.id, app: finalApp, title: entry.title, thumb: thumbUrl ?? null,
       plexId: entry.plex_id ?? null,

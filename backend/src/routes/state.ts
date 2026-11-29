@@ -159,7 +159,7 @@ router.get('/progress', async (req, res) => {
   // APRÈS enrichissement.
   const { rows } = await db.execute(`
     SELECT media_key, catalog_id, app, title, thumb, plex_id, iptv_stream_id, iptv_type, iptv_ext,
-           position, duration, updated_at
+           package, media_uri, media_id, position, duration, updated_at
     FROM playback_progress
     WHERE seekable = 1 AND iptv_type IS DISTINCT FROM 'live'
     ORDER BY updated_at DESC

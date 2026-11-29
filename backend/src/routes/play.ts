@@ -510,7 +510,12 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
   setUpNext(target_device_id, up_next as UpNextItem[] | undefined, userId, series_duration_ms ?? 0)
   // catalog_id fiable (résolution des métadonnées du média en cours, cf. now-meta) :
   // survit aux reconnexions agent contrairement à playback_state.
-  lastCatalog.set(target_device_id, { catalog_id: entry.id, title: entry.title })
+  // Exception : une reprise 'app' n'a pas d'identité de catalogue, son entry.id vaut
+  // `app:<package>` et serait le MÊME pour tous les contenus de l'app. Le poser ici
+  // ferait fusionner toutes les séries Crunchyroll sur une seule ligne « Reprendre ».
+  // On efface au contraire la trace précédente, qui ne correspond plus à ce qui joue.
+  if (target_package) lastCatalog.delete(target_device_id)
+  else lastCatalog.set(target_device_id, { catalog_id: entry.id, title: entry.title })
 
   // 3. Resolve app
   const { rows: devRows } = await db.execute({ sql: 'SELECT capabilities FROM devices WHERE id = ?', args: [target_device_id] })
@@ -726,7 +731,8 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
     return { status: 503, body: { error: 'failed to send command to device' } }
   }
   const thumbUrl = buildImageUrl(req, thumb, resolved_app as string)
-  lastCatalog.set(target_device_id, { catalog_id: entry.id, title: entry.title, thumb: thumbUrl })
+  // Même raison qu'au point 3 : pas d'identité de catalogue pour une reprise 'app'.
+  if (!target_package) lastCatalog.set(target_device_id, { catalog_id: entry.id, title: entry.title, thumb: thumbUrl })
   notifyOverlayPlayer(target_device_id, {
     title: entry.title,
     message: resolvedIptvType === 'live' ? 'Live en cours' : 'En lecture',
@@ -738,7 +744,9 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
 
   await db.execute({
     sql: `UPDATE playback_state SET status='playing', catalog_id=?, title=?, app=?, thumb=?, started_at=? WHERE device_id=?`,
-    args: [entry.id, entry.title, resolved_app, thumbUrl ?? null, Date.now(), target_device_id]
+    // catalog_id nul pour une reprise 'app' : persistProgress s'en sert comme repli
+    // d'identité, et `app:<package>` y ferait collisionner tous les contenus de l'app.
+    args: [target_package ? null : entry.id, entry.title, resolved_app, thumbUrl ?? null, Date.now(), target_device_id]
   })
 
   // Socle « continuer sur… ». Le live n'est pas suivi (rien à reprendre), et une

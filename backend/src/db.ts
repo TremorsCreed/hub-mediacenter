@@ -511,6 +511,21 @@ export async function initDb() {
       data TEXT NOT NULL,
       loaded_at BIGINT NOT NULL DEFAULT 0
     );
+
+    -- Jaquettes retrouvées par titre quand la source n'en fournit aucune (MediaSession
+    -- qui n'expose qu'un content://, lecture démarrée hors du Hub…). search_key = titre
+    -- nettoyé + indice de type. found=0 mémorise un échec : sans ça, chaque rendu du
+    -- dashboard retaperait TMDB pour les mêmes titres introuvables.
+    CREATE TABLE IF NOT EXISTS artwork_cache (
+      search_key TEXT PRIMARY KEY,
+      query TEXT NOT NULL DEFAULT '',
+      poster TEXT,
+      backdrop TEXT,
+      source TEXT,
+      tmdb_id BIGINT,
+      found INTEGER NOT NULL DEFAULT 0,
+      checked_at BIGINT NOT NULL DEFAULT 0
+    );
   `)
 
   // work_id sur les tables qui référencent une œuvre (nullable : migration

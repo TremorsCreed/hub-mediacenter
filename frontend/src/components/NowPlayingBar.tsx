@@ -6,6 +6,8 @@ import { useIsMobile } from '../useMediaQuery'
 import { launchRemote, canRemote } from '../remote'
 import Toast from './Toast'
 import AddToPlaylist from './AddToPlaylist'
+import Artwork from './Artwork'
+import { ArtworkRef, ownArtworkUrl, fallbackArtworkUrl } from '../lib/artwork'
 import {
   Play, Pause, Square, Rewind, FastForward, Radio, Music, MonitorPlay,
   Volume2, VolumeX, Minus, Plus, ArrowRightLeft, SkipForward, X, PanelRight, PanelBottom,
@@ -294,6 +296,15 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
   const hasBar = m.seekable && m.duration > 0
   const appStyle = APP_STYLE[m.app ?? ''] ?? { label: m.app ?? 'Lecture', cls: 'bg-zinc-700/40 text-zinc-300' }
 
+  // Pochette : la MediaSession n'en expose pas toujours une exploitable (Crunchyroll
+  // ne donne qu'un content://). On passe par Artwork, qui retrouve l'affiche par le
+  // titre et génère une vignette en dernier recours — jamais de cadre vide.
+  const artRef: ArtworkRef = {
+    thumb: m.thumb, app: m.app, kind: meta?.ref_type,
+    title: m.title || meta?.title || '',
+  }
+  const artUrl = ownArtworkUrl(artRef) || fallbackArtworkUrl(artRef)
+
   const ctrl = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn() } catch { /* */ } finally { setBusy(false) } }
   const seekTo = (ms: number) => ctrl(() => api.control.seek(deviceId, Math.max(0, Math.min(ms, m.duration || ms))))
 
@@ -370,9 +381,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
 
   // ── Mobile : barre compacte (tap pour agrandir) + plein écran ──────────────
   if (isMobile) {
-    const cover = m.thumb
-      ? <img src={m.thumb} alt="" className="h-full w-full object-cover" onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
-      : <div className="h-full w-full flex items-center justify-center text-zinc-600"><Music size={28} /></div>
+    const cover = <Artwork {...artRef} className="h-full w-full object-cover" />
 
     if (!expanded) {
       return (
@@ -406,12 +415,10 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
       <div className="fixed inset-0 z-[120] bg-zinc-950 flex flex-col overflow-y-auto"
         style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
         {/* Backdrop flou de la jaquette */}
-        {m.thumb && (
-          <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none">
-            <img src={m.thumb} alt="" className="w-full h-full object-cover scale-125 blur-2xl opacity-30" onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
-            <div className="absolute inset-0 bg-zinc-950/70" />
-          </div>
-        )}
+        <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none">
+          <img src={artUrl} alt="" aria-hidden className="w-full h-full object-cover scale-125 blur-2xl opacity-30" />
+          <div className="absolute inset-0 bg-zinc-950/70" />
+        </div>
 
         {/* Header */}
         <div className="flex items-center gap-2 px-4 h-14 shrink-0">
@@ -496,9 +503,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
     return (
       <aside className="w-full md:w-80 shrink-0 bg-zinc-900 border-l border-zinc-800 flex flex-col overflow-y-auto">
         <div className="relative w-full aspect-video bg-zinc-800 shrink-0">
-          {m.thumb
-            ? <img src={m.thumb} alt="" className="w-full h-full object-cover" onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
-            : <div className="w-full h-full flex items-center justify-center text-zinc-600"><Music size={32} /></div>}
+          <Artwork {...artRef} variant="backdrop" className="w-full h-full object-cover" />
           <div className="absolute inset-0 bg-gradient-to-t from-zinc-900 via-transparent to-transparent" />
         </div>
         <div className="p-4 space-y-4 flex-1">
@@ -564,9 +569,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
     <div className="shrink-0 h-20 bg-zinc-900 border-t border-zinc-800 flex items-center gap-4 px-4">
       <div className="flex items-center gap-3 min-w-0 w-72 shrink-0">
         <div className="relative h-14 w-14 shrink-0 rounded overflow-hidden bg-zinc-800 ring-1 ring-zinc-700/60">
-          {m.thumb
-            ? <img src={m.thumb} alt="" className="h-full w-full object-cover" loading="lazy" onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
-            : <div className="h-full w-full flex items-center justify-center text-zinc-600"><Music size={20} /></div>}
+          <Artwork {...artRef} className="h-full w-full object-cover" />
         </div>
         <div className="min-w-0">
           <span className={`inline-block text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${appStyle.cls}`}>{appStyle.label}</span>

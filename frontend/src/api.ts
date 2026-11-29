@@ -66,6 +66,10 @@ export interface ProgressItem {
   duration: number
   percent: number
   updated_at: number
+  // Identifiants remontés par la MediaSession de l'app (quand l'agent les fournit) :
+  // ils permettent de dériver la vraie miniature d'une vidéo YouTube.
+  media_id?: string
+  media_uri?: string
 }
 
 export interface MediaIds {

@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
+import { playbackTargets } from './api'
 import type { Device } from './api'
 
 // Mémorise le device cible choisi par l'utilisateur dans le navigateur, pour qu'il
@@ -55,8 +56,11 @@ export function usePersistentDevice() {
   // toujours valide ; sinon retombe sur un device connecté (puis n'importe lequel).
   const reconcile = useCallback((devices: Device[]) => {
     setRaw(prev => {
-      if (prev && devices.some(d => d.id === prev)) return prev
-      const next = (devices.find(d => d.ws_connected) ?? devices[0])?.id ?? ''
+      const targets = playbackTargets(devices)
+      // On garde le choix mémorisé s'il reste une cible de lecture valide, même hors
+      // ligne (la barre « lecture en cours » le signale au lieu de changer dans le dos).
+      if (prev && targets.some(d => d.id === prev)) return prev
+      const next = (targets.find(d => d.ws_connected) ?? targets[0])?.id ?? ''
       writeDevice(next)
       return next
     })

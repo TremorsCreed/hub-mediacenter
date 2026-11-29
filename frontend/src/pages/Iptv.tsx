@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { api, Device, IptvCategory, IptvSeriesInfo, IptvStream } from '../api'
+import { api, Device, IptvCategory, IptvSeriesInfo, IptvStream, playbackTargets } from '../api'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { usePersistedState } from '../usePersistedState'
 
@@ -89,7 +89,8 @@ export default function Iptv() {
       setCreds(c)
       if (c.length) setCredId(c[0].id)
     }).finally(() => setCredsLoading(false))
-    api.devices.list().then(ds => {
+    api.devices.list().then(all => {
+      const ds = playbackTargets(all)
       setDevices(ds)
       reconcile(ds)
     })

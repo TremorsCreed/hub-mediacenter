@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, MediaNow, Device, NowMeta } from '../api'
+import { api, MediaNow, Device, NowMeta, playbackTargets } from '../api'
 import { useCurrentDeviceId } from '../usePersistentDevice'
 import { usePersistedState } from '../usePersistedState'
 import { useIsMobile } from '../useMediaQuery'
@@ -9,7 +9,7 @@ import AddToPlaylist from './AddToPlaylist'
 import {
   Play, Pause, Square, Rewind, FastForward, Radio, Music, MonitorPlay,
   Volume2, VolumeX, Minus, Plus, ArrowRightLeft, SkipForward, X, PanelRight, PanelBottom,
-  ChevronUp, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Undo2, Home, Menu, Power, Gamepad2,
+  ChevronUp, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Undo2, Home, Menu, Power, Gamepad2, PlugZap,
 } from 'lucide-react'
 
 export type Dock = 'bottom' | 'right'
@@ -77,7 +77,14 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceId, dock, now?.title, now?.state, now?.app])
 
-  useEffect(() => { api.devices.list().then(setDevices).catch(() => {}) }, [])
+  // Liste des devices rafraîchie en continu : `ws_connected` sert à dire honnêtement
+  // « device hors ligne » au lieu d'afficher un « Rien en lecture » trompeur.
+  useEffect(() => {
+    const load = () => api.devices.list().then(all => setDevices(playbackTargets(all))).catch(() => {})
+    load()
+    const id = setInterval(load, 10000)
+    return () => clearInterval(id)
+  }, [])
 
   const flash = (msg: string, ok: boolean) => { setToast({ msg, ok }); setTimeout(() => setToast(null), 3000) }
 
@@ -123,6 +130,10 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
 
   const device = devices.find(d => d.id === deviceId)
   const hasMedia = !!now && now.state !== 'stopped'
+  // Cible injoignable (agent arrêté, device éteint, entrée « companion » obsolète) :
+  // on le dit, au lieu de laisser croire que rien ne joue — c'était le piège quand la
+  // cible mémorisée pointait sur un device muet (PC) ou un doublon hors ligne.
+  const deviceOffline = !!device && !device.ws_connected
 
   // La barre de contrôle reste affichée en permanence (état « au repos » quand rien
   // ne joue) : on ne masque plus jamais le composant.
@@ -146,12 +157,32 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
   const muted = !!now?.muted
   const VolIcon = muted ? VolumeX : Volume2
   const volBtn = 'inline-flex items-center justify-center min-w-11 min-h-11 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors'
+  const muteBtn = (
+    <button onClick={() => api.control.send(deviceId, 'mute').catch(() => {})} title={muted ? 'Réactiver le son' : 'Couper le son'}
+      className={`inline-flex items-center justify-center min-w-11 min-h-11 rounded transition-colors ${muted ? 'text-amber-400 hover:text-amber-300' : 'text-zinc-400 hover:text-white hover:bg-zinc-800'}`}><VolIcon size={18} /></button>
+  )
+  // Son toujours à portée de clic (le panneau droit n'avait que les boutons cachés
+  // dans la télécommande repliée). Slider absolu dès que l'agent remonte le niveau,
+  // sinon repli sur −/+ (CEC relatif).
+  const volKnown = typeof now?.volume === 'number'
+  const volVal = volScrub ?? (volKnown ? (now?.volume as number) : 50)
+  const pushVol = (lvl: number) => api.control.setVolume(deviceId, lvl).catch(() => {})
+  const commitVol = () => { if (volScrub != null) { pushVol(volScrub); setVolScrub(null) } }
+  // −/+ (relatif) gardés même quand le slider est dispo : sur le Shield, une session
+  // Cast réimpose parfois son propre niveau après un volume absolu, alors que le pas
+  // relatif passe toujours.
   const volumeControls = (
-    <div className="flex items-center justify-center gap-1">
+    <div className="flex items-center gap-1">
+      {muteBtn}
       <button onClick={() => api.control.send(deviceId, 'volume_down').catch(() => {})} title="Baisser le volume" className={volBtn}><Minus size={18} /></button>
-      <button onClick={() => api.control.send(deviceId, 'mute').catch(() => {})} title={muted ? 'Réactiver le son' : 'Couper le son'}
-        className={`inline-flex items-center justify-center min-w-11 min-h-11 rounded transition-colors ${muted ? 'text-amber-400 hover:text-amber-300' : 'text-zinc-400 hover:text-white hover:bg-zinc-800'}`}><VolIcon size={18} /></button>
+      {volKnown && (
+        <input type="range" min={0} max={100} value={volVal} aria-label="Volume"
+          onChange={e => setVolScrub(Number(e.target.value))}
+          onMouseUp={commitVol} onTouchEnd={commitVol} onKeyUp={commitVol}
+          className="flex-1 min-w-12 h-1.5 accent-amber-500 cursor-pointer" />
+      )}
       <button onClick={() => api.control.send(deviceId, 'volume_up').catch(() => {})} title="Monter le volume" className={volBtn}><Plus size={18} /></button>
+      {volKnown && <span className="text-xs tabular-nums text-zinc-400 w-8 text-right">{Math.round(volVal)}</span>}
     </div>
   )
   const nav = (key: 'up' | 'down' | 'left' | 'right' | 'ok' | 'back' | 'home' | 'menu' | 'power') => api.control.nav(deviceId, key).catch(() => {})
@@ -173,7 +204,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
       </div>
     </div>
   )
-  // Télécommande « rangeable » : repliée par défaut, dépliée à la demande (persisté).
+  // Volume toujours affiché ; seule la navigation DPAD reste repliable (persisté).
   const deviceControls = (
     <div className="space-y-2 pt-1">
       <button onClick={() => setRemoteOpen(o => !o)}
@@ -181,7 +212,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
         <Gamepad2 size={12} /> Télécommande
         {remoteOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
       </button>
-      {remoteOpen && <div className="space-y-3 pt-1">{volumeControls}{miniRemote}</div>}
+      {remoteOpen && <div className="pt-1">{miniRemote}</div>}
     </div>
   )
 
@@ -189,18 +220,34 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
   if (!hasMedia) {
     if (isRight) return (
       <aside className="w-full md:w-80 shrink-0 bg-zinc-900 border-l border-zinc-800 flex flex-col overflow-y-auto">
-        <div className="flex flex-col items-center gap-2 text-zinc-500 p-6 pb-2">
-          <Music size={28} className="text-zinc-600" />
-          <div className="text-sm text-center">Rien en lecture{device ? ` sur ${device.name}` : ''}</div>
+        <div className="flex flex-col items-center gap-2 p-6 pb-2">
+          {deviceOffline
+            ? <>
+                <PlugZap size={28} className="text-amber-500/70" />
+                <div className="text-sm text-center text-amber-400">{device?.name} est hors ligne</div>
+                <div className="text-[11px] text-center text-zinc-500">Choisis un autre lecteur dans le sélecteur de device, ou rallume celui-ci.</div>
+              </>
+            : <>
+                <Music size={28} className="text-zinc-600" />
+                <div className="text-sm text-center text-zinc-500">Rien en lecture{device ? ` sur ${device.name}` : ''}</div>
+              </>}
         </div>
-        <div className="px-4 pb-4 flex-1">{deviceControls}</div>
+        <div className="px-4 pb-4 flex-1 space-y-1">{!deviceOffline && volumeControls}{deviceControls}</div>
         <div className="flex items-center justify-center gap-1 p-2 border-t border-zinc-800">{RemoteBtn}{DockBtn}</div>
       </aside>
     )
     return (
       <div className="shrink-0 h-20 bg-zinc-900 border-t border-zinc-800 flex items-center gap-3 px-4">
-        <Music size={16} className="text-zinc-600" />
-        <div className="text-sm text-zinc-500 flex-1">Rien en lecture{device ? ` sur ${device.name}` : ''}</div>
+        {deviceOffline
+          ? <>
+              <PlugZap size={16} className="text-amber-500/70" />
+              <div className="text-sm text-amber-400 flex-1">{device?.name} est hors ligne — choisis un autre lecteur.</div>
+            </>
+          : <>
+              <Music size={16} className="text-zinc-600" />
+              <div className="text-sm text-zinc-500 flex-1">Rien en lecture{device ? ` sur ${device.name}` : ''}</div>
+            </>}
+        {!deviceOffline && <div className="w-44 shrink-0">{volumeControls}</div>}
         {RemoteBtn}{DockBtn}
       </div>
     )
@@ -502,6 +549,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
           )}
 
           <div className="flex justify-center">{transport}</div>
+          {volumeControls}
           {transferControl}
           {deviceControls}
         </div>

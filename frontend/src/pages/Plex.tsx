@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { api, Device, PlexItem, PlexOnDeckItem, PlexSection, PlexShowDetail, UpNextItem } from '../api'
+import { api, Device, PlexItem, PlexOnDeckItem, PlexSection, PlexShowDetail, UpNextItem, playbackTargets } from '../api'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { usePersistedState } from '../usePersistedState'
 import { Search, Play, Loader2, AlertCircle, RotateCcw, ChevronLeft, ChevronRight, X, ChevronDown, Check, Film, Tv, Music, Image, Library, Info, MonitorPlay } from 'lucide-react'
@@ -175,7 +175,8 @@ export default function Plex() {
         api.plex.onDeck().then(setOnDeck).catch(() => {})
       }
     })
-    api.devices.list().then(ds => {
+    api.devices.list().then(all => {
+      const ds = playbackTargets(all)
       setDevices(ds)
       reconcile(ds)
     })

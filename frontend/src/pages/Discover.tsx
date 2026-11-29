@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { api, Device, DiscoverAvailability, DiscoverItem } from '../api'
+import { api, Device, DiscoverAvailability, DiscoverItem, playbackTargets } from '../api'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { Search, Loader2, AlertCircle, Play, X, Languages } from 'lucide-react'
 import IptvSeriesModal from '../components/IptvSeriesModal'
@@ -82,7 +82,8 @@ export default function Discover() {
   }, [availabilities])
 
   useEffect(() => {
-    api.devices.list().then(ds => {
+    api.devices.list().then(all => {
+      const ds = playbackTargets(all)
       setDevices(ds)
       reconcile(ds)
     })

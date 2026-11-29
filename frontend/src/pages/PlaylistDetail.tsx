@@ -5,7 +5,7 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, useSortable, arrayMove } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { api, Device, Playlist, PlaylistItem, ProgressItem, TraktWatched } from '../api'
+import { api, Device, Playlist, PlaylistItem, ProgressItem, TraktWatched, playbackTargets } from '../api'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { useUser } from '../UserContext'
 import { useWatched } from '../WatchedContext'
@@ -319,7 +319,8 @@ export default function PlaylistDetail() {
   }
 
   useEffect(() => {
-    api.devices.list().then(ds => {
+    api.devices.list().then(all => {
+      const ds = playbackTargets(all)
       setDevices(ds)
       reconcile(ds)
     })

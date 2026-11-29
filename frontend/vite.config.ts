@@ -15,8 +15,10 @@ export default defineConfig({
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
   },
   server: {
+    // HUB_API permet de développer le front contre le backend déjà déployé
+    // (ex. HUB_API=http://192.168.1.15:8020 npm run dev) sans backend local.
     proxy: {
-      '/api': 'http://localhost:8020'
+      '/api': process.env.HUB_API || 'http://localhost:8020'
     }
   }
 })

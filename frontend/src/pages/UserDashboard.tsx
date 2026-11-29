@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, TraktDiscover, TraktDiscoverItem, CompanionInboxItem, Playlist, PlaylistItem } from '../api'
+import { api, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, TraktDiscover, TraktDiscoverItem, CompanionInboxItem, Playlist, PlaylistItem, playbackTargets } from '../api'
 import CompanionFicheCard from '../components/CompanionFicheCard'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { useUser, initials } from '../UserContext'
@@ -139,7 +139,7 @@ export default function UserDashboard() {
   const [rails, setRails] = useState(() => normalizeRails(currentUser?.dashboard_prefs))
   const [autoplay, setAutoplay] = useState(currentUser?.autoplay_next ?? true)
 
-  useEffect(() => { api.devices.list().then(ds => { setDevices(ds); reconcile(ds) }).catch(() => {}) }, [])
+  useEffect(() => { api.devices.list().then(all => { const ds = playbackTargets(all); setDevices(ds); reconcile(ds) }).catch(() => {}) }, [])
   // Rafraîchit « Reprendre »/« On Deck » au montage, au retour sur l'onglet et
   // périodiquement (le dashboard reste ouvert en permanence).
   useEffect(() => {

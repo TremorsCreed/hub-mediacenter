@@ -253,6 +253,14 @@ export interface Capability {
   launch_method: string
 }
 
+// Cibles de lecture valides. Les entrées « companion » sont des téléphones (partage
+// TikTok), pas des lecteurs : elles portent le même nom que la TV (doublon « NVIDIA
+// SHIELD Android TV » hors ligne) et, sélectionnées, donnent une cible muette où rien
+// ne joue jamais. On ne les propose plus comme device de lecture.
+export function playbackTargets(devices: Device[]): Device[] {
+  return devices.filter(d => d.platform !== 'companion')
+}
+
 export interface CatalogEntry {
   id: string
   title: string

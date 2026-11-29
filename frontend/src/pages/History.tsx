@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, HistoryEntry, Device } from '../api'
+import { api, HistoryEntry, Device, playbackTargets } from '../api'
 import { useUser, initials } from '../UserContext'
 import { usePersistentDevice } from '../usePersistentDevice'
 import Toast from '../components/Toast'
@@ -23,7 +23,7 @@ export default function History() {
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null)
   const flash = (msg: string, ok: boolean) => { setToast({ msg, ok }); setTimeout(() => setToast(null), 3000) }
 
-  useEffect(() => { api.devices.list().then(ds => { setDevices(ds); reconcile(ds) }).catch(() => {}) }, [])
+  useEffect(() => { api.devices.list().then(all => { const ds = playbackTargets(all); setDevices(ds); reconcile(ds) }).catch(() => {}) }, [])
 
   // Relance une entrée d'historique sur le device cible. On réutilise le
   // catalog_id mémorisé (clé relançable) ; sans lui, l'entrée n'est pas relançable.

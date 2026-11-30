@@ -99,12 +99,23 @@ export function useDominantColor(src: string | undefined): [number, number, numb
   useEffect(() => {
     if (!src) { setRgb(FALLBACK_TINT); return }
     let alive = true
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => { if (!alive) return; const c = extract(img); setRgb(c ? punch(c) : FALLBACK_TINT) }
-    img.onerror = () => { if (alive) setRgb(FALLBACK_TINT) }
-    img.src = src
-    return () => { alive = false }
+    let objectUrl: string | undefined
+    // On passe par un blob plutôt que par une Image crossOrigin : une même URL chargée
+    // une fois sans CORS et une fois avec donne deux entrées de cache incompatibles
+    // dans Chrome, et c'est le <img> affiché qui finit par échouer. Un blob est
+    // same-origin par construction, donc le canvas reste lisible sans rien perturber.
+    ;(async () => {
+      try {
+        const blob = await fetch(src).then(r => r.ok ? r.blob() : Promise.reject())
+        if (!alive) return
+        objectUrl = URL.createObjectURL(blob)
+        const img = new Image()
+        img.onload = () => { if (alive) { const c = extract(img); setRgb(c ? punch(c) : FALLBACK_TINT) } }
+        img.onerror = () => { if (alive) setRgb(FALLBACK_TINT) }
+        img.src = objectUrl
+      } catch { if (alive) setRgb(FALLBACK_TINT) }
+    })()
+    return () => { alive = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [src])
   return rgb
 }

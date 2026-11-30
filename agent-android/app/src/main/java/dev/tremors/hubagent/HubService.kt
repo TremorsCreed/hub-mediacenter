@@ -94,7 +94,10 @@ class HubService : Service() {
             PlexLauncher(),
             if (xtreamConfig.isConfigured()) XtreamLauncher(xtreamConfig) else TiviMateLauncher(),
             KodiLauncher(),
-            ExternalUrlLauncher()
+            ExternalUrlLauncher(),
+            // Toujours en dernier : son canHandle est large (n'importe quel package),
+            // il ne doit prendre la main que si aucune source pilotée ne correspond.
+            AppLauncher()
         )
     }
 
@@ -517,6 +520,14 @@ class HubService : Service() {
                 ?: md.getString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
         }?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
 
+        // Identité du média telle que l'app la publie. Beaucoup d'apps ne renseignent
+        // rien, mais quand c'est là c'est la seule façon de reprendre le bon épisode
+        // plus tard (sinon on ne sait que rouvrir l'app).
+        val mediaUri = active.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_URI)
+            ?.takeIf { it.isNotBlank() }
+        val mediaId = active.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID)
+            ?.takeIf { it.isNotBlank() }
+
         // Volume courant (stream MUSIC = celui des apps vidéo sur Android TV) en %.
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -530,7 +541,7 @@ class HubService : Service() {
         overlay.updatePlayerStatus(isPlaying, isPaused, position, duration, appLabel)
 
         // Barre « lecture en cours » du Hub : envoyée à CHAQUE tick (la position avance).
-        webSocket?.send(buildMediaUpdate(state, appLabel, title, position, duration, seekable, pkg, art, volPct, muted))
+        webSocket?.send(buildMediaUpdate(state, appLabel, title, position, duration, seekable, pkg, art, volPct, muted, mediaUri, mediaId))
 
         // Anti-spam WS : on n'envoie state_update (notif/dashboard) que si état/title/app
         // ont changé.
@@ -606,6 +617,12 @@ class HubService : Service() {
                 caps.add(DeviceCapability("kodi", pkg, listOf("movie", "episode", "music", "vod"), "intent_launch"))
                 break
             }
+
+        // Reprise d'un média vu via MediaSession : pas lié à une app précise, l'agent
+        // sait rouvrir n'importe quel package installé (et viser l'URI du média si elle
+        // est connue). Déclaré pour que le Hub sache qu'il peut proposer « Reprendre »
+        // sur les lignes qui n'ont qu'un package.
+        caps.add(DeviceCapability("app", "*", listOf("resume_session"), "intent_launch"))
 
         return caps
     }

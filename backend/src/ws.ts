@@ -31,6 +31,11 @@ export interface MediaState {
   duration: number
   seekable: boolean
   package?: string
+  // Poignée de relecture exposée par certaines apps dans leur MediaMetadata. Quand
+  // elle est là, reprendre = ACTION_VIEW sur cette URI dans ce package (le bon média) ;
+  // sinon on ne sait que rouvrir l'app et la laisser reprendre d'elle-même.
+  media_uri?: string
+  media_id?: string
   art?: string             // URL http(s) de la pochette (MediaSession), si fournie
   volume?: number          // volume courant 0-100 (stream MUSIC du device)
   muted?: boolean
@@ -260,6 +265,8 @@ async function handleAgentMessage(device_id: string, msg: WsMessage) {
           duration: Number(msg.duration ?? 0),
           seekable: !!msg.seekable,
           package: (msg.package as string) || undefined,
+          media_uri: (msg.media_uri as string) || undefined,
+          media_id: (msg.media_id as string) || undefined,
           art: art && /^https?:\/\//.test(art) ? art : undefined,
           volume: msg.volume != null ? Number(msg.volume) : undefined,
           muted: msg.muted != null ? !!msg.muted : undefined,
@@ -311,13 +318,17 @@ async function persistProgress(deviceId: string, m: MediaState): Promise<void> {
     const catalogId = lcMatch ? lc!.catalog_id : (psMatch ? (ps.catalog_id as string) || null : null)
     const app = m.app || (psMatch ? (ps.app as string) : null) || null
     const title = (titleKnown ? m.title : null) || (lcMatch ? lc!.title : null) || (psMatch ? (ps.title as string) : null) || null
+    // La clé reste basée sur `app` (le label) et non sur le package : `app` est une
+    // fonction pure du package côté agent, donc tout aussi stable, et changer de format
+    // orphelinerait les lignes « Reprendre » déjà en base.
     const mediaKey = catalogId || (app && title ? `${app}|${title}` : null)
     if (!mediaKey) return
     const thumb = m.art || (lcMatch ? lc!.thumb : null) || (psMatch ? (ps.thumb as string) : null) || null
     await db.execute({
       sql: `INSERT INTO playback_progress
-              (media_key, catalog_id, app, title, thumb, position, duration, seekable, device_id, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (media_key, catalog_id, app, title, thumb, package, media_uri, media_id,
+               position, duration, seekable, device_id, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(media_key) DO UPDATE SET
               position = excluded.position,
               duration = excluded.duration,
@@ -326,8 +337,12 @@ async function persistProgress(deviceId: string, m: MediaState): Promise<void> {
               thumb = COALESCE(excluded.thumb, playback_progress.thumb),
               app = COALESCE(excluded.app, playback_progress.app),
               title = COALESCE(excluded.title, playback_progress.title),
+              package = COALESCE(excluded.package, playback_progress.package),
+              media_uri = COALESCE(excluded.media_uri, playback_progress.media_uri),
+              media_id = COALESCE(excluded.media_id, playback_progress.media_id),
               updated_at = excluded.updated_at`,
       args: [mediaKey, catalogId, app, title, thumb,
+             m.package ?? null, m.media_uri ?? null, m.media_id ?? null,
              Math.round(m.position), Math.round(m.duration), m.seekable ? 1 : 0, deviceId, now],
     })
   } catch { /* best-effort : la progression n'est pas critique */ }

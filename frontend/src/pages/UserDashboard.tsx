@@ -66,6 +66,27 @@ const QUICK_TILES: { label: string; to: string; icon: typeof Tv; grad: string }[
 
 // Libellé de la source d'un favori (Plex / IPTV / Jeu …), affiché en badge sur la carte.
 const SOURCE_LABEL: Record<string, string> = { iptv: 'IPTV', plex: 'Plex', launchbox: 'Jeu', catalog: 'Catalogue', companion: 'Fiche' }
+// Nom lisible d'une app repérée via MediaSession. L'agent envoie déjà un label pour
+// les apps qu'il connaît et retombe sur le package brut sinon : on rattrape ici les
+// plus courantes, puis on se contente du dernier segment du package.
+const PKG_LABEL: Record<string, string> = {
+  'com.crunchyroll.crunchyroid': 'Crunchyroll',
+  'com.netflix.ninja': 'Netflix',
+  'com.amazon.amazonvideo.livingroom': 'Prime Video',
+  'com.google.android.youtube.tv': 'YouTube',
+  'com.google.android.videos': 'Play Films',
+  'com.plexapp.android': 'Plex',
+  'com.spotify.tv.android': 'Spotify',
+  'com.zattoo.player': 'Zattoo',
+  'ar.tvplayer.tv': 'TiviMate',
+}
+function appLabel(pkg?: string): string {
+  if (!pkg) return "l'app"
+  if (PKG_LABEL[pkg]) return PKG_LABEL[pkg]
+  const last = pkg.split('.').filter(Boolean).pop() ?? pkg
+  return last.charAt(0).toUpperCase() + last.slice(1)
+}
+
 // Conteneur de rangée scrollable horizontalement (flèches au desktop).
 function Rail({ icon: Icon, title, count, headerExtra, children }: { icon: typeof Tv; title: string; count?: number; headerExtra?: ReactNode; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -210,10 +231,12 @@ export default function UserDashboard() {
 
   // ── Lancements ─────────────────────────────────────────────────────────────
   const resumePlay = async (it: ProgressItem, fromStart = false) => {
-    // Reprise non disponible pour les contenus lancés hors Hub (YouTube, etc.) : pas
-    // d'identifiant relançable. On le signale plutôt que d'échouer silencieusement.
-    if (!it.plex_id && !it.iptv_stream_id) { flash('Reprise non disponible pour ce contenu (lancé hors du Hub)', false); return }
     if (!deviceId) { flash('Choisis un device', false); return }
+    // Média lancé hors Hub (Netflix, Crunchyroll, YouTube…) : aucune source pilotée,
+    // mais la MediaSession nous a donné l'app. On rouvre l'app, et son URI de média
+    // quand elle en publie une. Sans package non plus, il n'y a vraiment rien à faire.
+    const viaApp = !it.plex_id && !it.iptv_stream_id
+    if (viaApp && !it.package) { flash('Reprise non disponible pour ce contenu (source inconnue)', false); return }
     setLaunching(`resume:${it.media_key}`)
     try {
       const r = await api.play({
@@ -221,14 +244,21 @@ export default function UserDashboard() {
         iptv_stream_id: it.iptv_stream_id || undefined,
         iptv_type: (it.iptv_type as 'live' | 'vod' | 'series' | undefined) || undefined,
         iptv_ext: it.iptv_ext || undefined,
+        target_package: viaApp ? it.package : undefined,
+        // Relancer « depuis le début » n'a pas de sens sans contrôle du lecteur : on
+        // laisse l'app décider, donc on ne lui passe pas d'URI dans ce cas.
+        media_uri: viaApp && !fromStart ? it.media_uri : undefined,
         title: it.title, thumb: it.thumb,
         // fromStart : relance à 0 (« depuis le début ») ; sinon reprend à la position.
         resume: fromStart ? false : true,
         resume_position_ms: fromStart ? 0 : it.position,
-        app: it.plex_id ? 'plex' : 'iptv',
+        app: viaApp ? 'app' : (it.plex_id ? 'plex' : 'iptv'),
         device_id: deviceId, requester: 'manual',
       })
-      flash(fromStart ? `▶ ${r.title}` : `⟲ ${r.title}`, true)
+      // Hors Hub, on ne garantit que la réouverture : le dire plutôt que de laisser
+      // croire à une reprise à la seconde près.
+      if (viaApp) flash(`▶ ${appLabel(it.package)} ouvert${it.media_uri ? ` sur ${r.title}` : ''}`, true)
+      else flash(fromStart ? `▶ ${r.title}` : `⟲ ${r.title}`, true)
     } catch (e: any) { flash(`Échec : ${e.message}`, false) } finally { setLaunching(null) }
   }
 
@@ -434,7 +464,10 @@ export default function UserDashboard() {
             <Rail key={id} icon={RotateCcw} title={RAIL_META.resume.label} count={resume.length}>
               {resume.map(it => {
                 const busy = launching === `resume:${it.media_key}`
-                const offHub = !it.plex_id && !it.iptv_stream_id
+                // Hors Hub : relançable dès qu'on connaît l'app. « Depuis le début »
+                // reste impossible, on ne pilote pas le lecteur de ces apps.
+                const viaApp = !it.plex_id && !it.iptv_stream_id
+                const noResume = viaApp && !it.package
                 return (
                   <div key={it.media_key} className="hover-pop group relative w-60 shrink-0 snap-start">
                   <button onClick={() => resumePlay(it)} disabled={busy}
@@ -463,11 +496,12 @@ export default function UserDashboard() {
                   </button>
                   {/* Boutons explicites : reprendre à la position / relancer depuis le début */}
                   <div className="flex gap-1.5 mt-1.5">
-                    <button onClick={() => resumePlay(it)} disabled={busy || offHub}
+                    <button onClick={() => resumePlay(it)} disabled={busy || noResume}
+                      title={viaApp && !it.media_uri ? `Rouvre ${appLabel(it.package)} : l'app reprend là où elle en était` : undefined}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 disabled:opacity-40">
-                      <Play size={13} fill="currentColor" /> Reprendre
+                      <Play size={13} fill="currentColor" /> {viaApp && !it.media_uri ? `Ouvrir ${appLabel(it.package)}` : 'Reprendre'}
                     </button>
-                    <button onClick={() => resumePlay(it, true)} disabled={busy || offHub} title="Relancer depuis le début"
+                    <button onClick={() => resumePlay(it, true)} disabled={busy || viaApp} title="Relancer depuis le début"
                       className="inline-flex items-center justify-center px-2 py-1.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs hover:border-zinc-500 disabled:opacity-40">
                       <RotateCcw size={13} />
                     </button>

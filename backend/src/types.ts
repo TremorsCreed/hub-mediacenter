@@ -1,7 +1,9 @@
 export type DevicePlatform = 'android_tv' | 'fire_tv' | 'shield' | 'apple_tv' | 'roku' | 'kodi' | 'other'
 export type MediaType = 'movie' | 'episode' | 'music' | 'live_channel' | 'vod'
 export type PlaybackStatus = 'playing' | 'paused' | 'stopped' | 'error'
-export type AppId = 'plex' | 'iptv' | 'tivimate' | 'kodi' | 'jellyfin' | 'emby' | 'external' | 'custom' | 'spotify'
+// 'app' = reprise générique d'un média repéré via MediaSession (lancé hors Hub) :
+// on ne connaît que le package, et parfois l'URI du média.
+export type AppId = 'plex' | 'iptv' | 'tivimate' | 'kodi' | 'jellyfin' | 'emby' | 'external' | 'custom' | 'spotify' | 'app'
 export type RequesterType = 'zaparoo' | 'llm' | 'n8n' | 'manual' | 'ha'
 
 export interface DeviceCapability {
@@ -82,6 +84,8 @@ export interface WsPlayCommand extends WsMessage {
   iptv_container?: string     // conteneur réel (mkv/mp4/ts...) pour poser le bon MIME côté player
   external_url?: string       // deep link Netflix/Disney+/etc.
   external_platform?: string  // "netflix" | "disney+" | "primevideo" | "appletvplus" | "web"
+  package?: string            // app à rouvrir (reprise d'une session repérée hors Hub)
+  media_uri?: string          // URI du média publiée par l'app, si elle en expose une
   player?: string             // lecteur IPTV préféré : 'auto' | 'justplayer' | 'mxplayer' | 'vlc' | 'tivimate'
   resume_ms?: number          // position de départ (ms) — transfert « continuer sur… » / reprise
   requester: RequesterType

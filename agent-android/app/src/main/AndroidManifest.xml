@@ -30,6 +30,19 @@
         <package android:name="com.wbd.stream" />
         <package android:name="com.hbo.hbonow" />
         <package android:name="com.cbs.ott" />
+        <!-- Reprise d'un media reperee via MediaSession : l'app peut etre n'importe
+             laquelle (Crunchyroll, Zattoo, GeForce NOW...), impossible de maintenir
+             une liste. Sous targetSdk 30+, getLaunchIntentForPackage renvoie null pour
+             un paquet non visible, donc on rend visibles toutes les apps lancables.
+             Plus propre que QUERY_ALL_PACKAGES, et c'est exactement le besoin. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

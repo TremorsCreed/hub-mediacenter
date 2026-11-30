@@ -4,9 +4,9 @@ import { Brain, Plug, Zap, Trash2, Loader2, CheckCircle2, AlertCircle, Star } fr
 
 // Métadonnées d'affichage par fournisseur. base_url surtout utile à Ollama (auto-hébergé).
 const PROVIDERS: { id: LlmProvider; label: string; accent: string; modelHint: string; cloud: boolean; baseUrlHint?: string }[] = [
-  { id: 'claude',  label: 'Claude',  accent: '#d97757', modelHint: 'claude-sonnet-4-5', cloud: true },
-  { id: 'chatgpt', label: 'ChatGPT', accent: '#10a37f', modelHint: 'gpt-4o-mini', cloud: true },
-  { id: 'gemini',  label: 'Gemini',  accent: '#4285f4', modelHint: 'gemini-2.0-flash', cloud: true },
+  { id: 'claude',  label: 'Claude',  accent: '#d97757', modelHint: 'claude-sonnet-4-5', cloud: true, baseUrlHint: 'https://api.anthropic.com' },
+  { id: 'openai',  label: 'ChatGPT', accent: '#10a37f', modelHint: 'gpt-4o-mini', cloud: true, baseUrlHint: 'https://api.openai.com/v1' },
+  { id: 'gemini',  label: 'Gemini',  accent: '#4285f4', modelHint: 'gemini-2.0-flash', cloud: true, baseUrlHint: 'https://generativelanguage.googleapis.com/v1beta' },
   { id: 'ollama',  label: 'Ollama',  accent: '#a1a1aa', modelHint: 'llama3.1', cloud: false, baseUrlHint: 'http://192.168.1.x:11434' },
 ]
 
@@ -101,7 +101,9 @@ function ProviderCard({
 
       <div className="grid grid-cols-2 gap-3">
         <div className={meta.cloud ? '' : 'col-span-2'}>
-          <label className="text-xs text-zinc-500 block mb-1">Base URL {meta.cloud ? '(optionnel)' : ''}</label>
+          <label className="text-xs text-zinc-500 block mb-1">
+            Base URL {meta.cloud ? <span className="text-zinc-600">(vide = API officielle)</span> : ''}
+          </label>
           <input
             className="w-full bg-zinc-800 border border-zinc-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-500"
             value={draft.base_url}
@@ -141,7 +143,11 @@ function ProviderCard({
         <button
           onClick={runTest}
           disabled={testing || !configured}
-          title={configured ? 'Tester la connexion' : 'Configure d\'abord le fournisseur'}
+          title={configured
+            ? 'Tester la connexion'
+            : draft.api_key.trim()
+              ? "Clique d'abord sur « Connecter » pour enregistrer la clé"
+              : "Configure d'abord le fournisseur"}
           className="flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 px-3 py-1.5 rounded transition-colors"
         >
           {testing ? <Loader2 size={13} className="animate-spin" /> : <Zap size={13} />} Tester
@@ -189,6 +195,15 @@ export default function AdminLlm() {
       <h1 className="text-2xl font-bold tracking-tight">LLM</h1>
       <p className="text-xs text-zinc-500">
         Fournisseurs d'IA utilisés par le companion (résolution des partages, fiches). Renseigne une clé (cloud) ou une base URL (Ollama auto-hébergé), teste la connexion, puis choisis le fournisseur actif.
+      </p>
+
+      <p className="text-xs text-zinc-500 border-l-2 border-zinc-800 pl-3">
+        La <strong className="text-zinc-400">Base URL</strong> permet de viser une passerelle compatible au lieu de l'API
+        officielle : la clé et la facturation sont alors celles de la passerelle, pas celles du fournisseur d'origine.
+        Exemple sur la carte ChatGPT : clé OpenRouter (<code className="text-zinc-400">sk-or-v1-…</code>), base URL{' '}
+        <code className="text-zinc-400">https://openrouter.ai/api/v1</code>, modèle{' '}
+        <code className="text-zinc-400">deepseek/deepseek-chat-v3:free</code>. Même principe pour Groq, Together,
+        LiteLLM ou un serveur local (LM Studio, vLLM).
       </p>
 
       {err && (

@@ -12,6 +12,23 @@ export function isLlmProvider(p: string): p is LlmProvider {
   return (LLM_PROVIDERS as string[]).includes(p)
 }
 
+// Alias tolerés dans l'URL/le body : les clients parlent souvent de « ChatGPT »
+// ou d'« Anthropic » alors que l'id canonique en base est openai / claude.
+const PROVIDER_ALIASES: Record<string, LlmProvider> = {
+  chatgpt: 'openai',
+  gpt: 'openai',
+  'open-ai': 'openai',
+  anthropic: 'claude',
+  google: 'gemini',
+}
+
+// Renvoie l'id canonique pour une chaîne venant du client, ou null si inconnue.
+export function normalizeProvider(p: string): LlmProvider | null {
+  const key = (p || '').trim().toLowerCase()
+  if (isLlmProvider(key)) return key
+  return PROVIDER_ALIASES[key] ?? null
+}
+
 // Modèle par défaut par fournisseur (utilisé si non renseigné à la connexion).
 // Tâches d'extraction = peu coûteuses, on vise des modèles légers.
 export const DEFAULT_MODELS: Record<LlmProvider, string> = {
@@ -19,6 +36,17 @@ export const DEFAULT_MODELS: Record<LlmProvider, string> = {
   openai: 'gpt-4o-mini',
   gemini: 'gemini-2.0-flash',
   ollama: 'llama3.1',
+}
+
+// Origine par defaut de chaque fournisseur cloud. Le champ « Base URL » de l'admin
+// permet de viser une passerelle compatible (OpenRouter, Groq, LiteLLM, LM Studio,
+// vLLM...) sans toucher au code : le format des requetes ne change pas, seule
+// l'origine change. Laisse vide pour utiliser l'API officielle.
+export const DEFAULT_BASE_URLS: Record<LlmProvider, string> = {
+  claude: 'https://api.anthropic.com',
+  openai: 'https://api.openai.com/v1',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta',
+  ollama: '',
 }
 
 export interface ProviderConfig {
@@ -38,6 +66,20 @@ export function isConfigured(cfg: ProviderConfig | null): boolean {
 
 export function effectiveModel(cfg: ProviderConfig): string {
   return (cfg.model && cfg.model.trim()) || DEFAULT_MODELS[cfg.provider]
+}
+
+// Base URL effective : celle saisie dans l'admin, sinon l'API officielle. On
+// enleve les slashs finaux pour pouvoir concatener le chemin sans risque.
+export function effectiveBaseUrl(cfg: ProviderConfig): string {
+  const raw = (cfg.base_url ?? '').trim().replace(/\/+$/, '')
+  return raw || DEFAULT_BASE_URLS[cfg.provider]
+}
+
+// Les passerelles compatibles exposent leur version dans l'URL (/v1, /v1beta...).
+// Si l'utilisateur a colle une racine nue (https://openrouter.ai/api), on ajoute
+// le segment attendu plutot que de produire une URL invalide.
+function withVersionSegment(base: string, segment: string): string {
+  return /\/v\d+[a-z0-9]*$/i.test(base) ? base : `${base}/${segment}`
 }
 
 export async function getProviderConfig(provider: LlmProvider): Promise<ProviderConfig | null> {
@@ -76,7 +118,10 @@ export async function callProvider(
   const signal = AbortSignal.timeout(opts.timeoutMs ?? 20000)
 
   if (cfg.provider === 'claude') {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+    // L'API Anthropic expose /v1/messages sous la racine : on retire un /v1 final
+    // deja saisi pour ne pas produire /v1/v1/messages.
+    const base = effectiveBaseUrl(cfg).replace(/\/v1$/i, '')
+    const res = await fetch(`${base}/v1/messages`, {
       method: 'POST',
       headers: {
         'x-api-key': cfg.api_key ?? '',
@@ -91,7 +136,7 @@ export async function callProvider(
       }),
       signal,
     })
-    if (!res.ok) throw new Error(`claude ${res.status}: ${await res.text()}`)
+    if (!res.ok) throw new Error(`claude ${res.status} (${base}): ${await res.text()}`)
     const data: any = await res.json()
     return data?.content?.[0]?.text ?? ''
   }
@@ -100,22 +145,39 @@ export async function callProvider(
     const messages: any[] = []
     if (system) messages.push({ role: 'system', content: system })
     messages.push({ role: 'user', content: prompt })
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${cfg.api_key ?? ''}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ model, messages, max_tokens: maxTokens }),
-      signal,
-    })
-    if (!res.ok) throw new Error(`openai ${res.status}: ${await res.text()}`)
+    // Compatible OpenAI : OpenRouter, Groq, Together, LM Studio, vLLM, LiteLLM...
+    const base = withVersionSegment(effectiveBaseUrl(cfg), 'v1')
+    const post = (tokensField: 'max_tokens' | 'max_completion_tokens') =>
+      fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.api_key ?? ''}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ model, messages, [tokensField]: maxTokens }),
+        signal,
+      })
+
+    let res = await post('max_tokens')
+    // Les modeles OpenAI recents (serie o, gpt-5...) rejettent max_tokens et
+    // exigent max_completion_tokens. On relance une fois avec le bon champ
+    // plutot que de renvoyer une erreur a l'utilisateur.
+    if (res.status === 400) {
+      const detail = await res.text()
+      if (detail.includes('max_completion_tokens')) {
+        res = await post('max_completion_tokens')
+      } else {
+        throw new Error(`openai 400 (${base}): ${detail}`)
+      }
+    }
+    if (!res.ok) throw new Error(`openai ${res.status} (${base}): ${await res.text()}`)
     const data: any = await res.json()
     return data?.choices?.[0]?.message?.content ?? ''
   }
 
   if (cfg.provider === 'gemini') {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.api_key ?? '')}`
+    const base = withVersionSegment(effectiveBaseUrl(cfg), 'v1beta')
+    const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.api_key ?? '')}`
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -125,7 +187,7 @@ export async function callProvider(
       }),
       signal,
     })
-    if (!res.ok) throw new Error(`gemini ${res.status}: ${await res.text()}`)
+    if (!res.ok) throw new Error(`gemini ${res.status} (${base}): ${await res.text()}`)
     const data: any = await res.json()
     return data?.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
   }

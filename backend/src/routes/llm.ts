@@ -4,7 +4,7 @@ import { db } from '../db'
 import {
   LLM_PROVIDERS,
   DEFAULT_MODELS,
-  isLlmProvider,
+  normalizeProvider,
   isConfigured,
   effectiveModel,
   getProviderConfig,
@@ -43,8 +43,8 @@ const UpsertSchema = z.object({
 // PUT /api/llm/:provider : upsert la config. Une api_key vide n'écrase PAS la clé
 // existante (permet de modifier juste le modèle/url sans renvoyer la clé).
 router.put('/:provider', async (req, res) => {
-  const provider = req.params.provider
-  if (!isLlmProvider(provider)) return res.status(400).json({ error: 'unknown_provider' })
+  const provider = normalizeProvider(req.params.provider)
+  if (!provider) return res.status(400).json({ error: 'unknown_provider' })
   const parsed = UpsertSchema.safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() })
 
@@ -79,8 +79,8 @@ const ActiveSchema = z.object({ provider: z.string() })
 router.post('/active', async (req, res) => {
   const parsed = ActiveSchema.safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() })
-  const provider = parsed.data.provider
-  if (!isLlmProvider(provider)) return res.status(400).json({ error: 'unknown_provider' })
+  const provider = normalizeProvider(parsed.data.provider)
+  if (!provider) return res.status(400).json({ error: 'unknown_provider' })
   const cfg = await getProviderConfig(provider)
   if (!isConfigured(cfg)) return res.status(400).json({ error: 'not_configured' })
   await db.execute({ sql: 'UPDATE llm_settings SET active_provider = ? WHERE id = 1', args: [provider] })
@@ -89,8 +89,8 @@ router.post('/active', async (req, res) => {
 
 // POST /api/llm/:provider/test : appel minimal (timeout 20s). Utilise le model stocké.
 router.post('/:provider/test', async (req, res) => {
-  const provider = req.params.provider
-  if (!isLlmProvider(provider)) return res.status(400).json({ error: 'unknown_provider' })
+  const provider = normalizeProvider(req.params.provider)
+  if (!provider) return res.status(400).json({ error: 'unknown_provider' })
   const cfg = await getProviderConfig(provider)
   if (!isConfigured(cfg)) return res.status(400).json({ ok: false, error: 'not_configured' })
   const t0 = Date.now()
@@ -107,8 +107,8 @@ router.post('/:provider/test', async (req, res) => {
 
 // DELETE /api/llm/:provider : efface la config (et désactive s'il était actif).
 router.delete('/:provider', async (req, res) => {
-  const provider = req.params.provider
-  if (!isLlmProvider(provider)) return res.status(400).json({ error: 'unknown_provider' })
+  const provider = normalizeProvider(req.params.provider)
+  if (!provider) return res.status(400).json({ error: 'unknown_provider' })
   await db.execute({ sql: 'DELETE FROM llm_providers WHERE provider = ?', args: [provider] })
   await db.execute({ sql: 'UPDATE llm_settings SET active_provider = NULL WHERE id = 1 AND active_provider = ?', args: [provider] })
   res.json({ ok: true })

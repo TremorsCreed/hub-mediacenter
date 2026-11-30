@@ -255,6 +255,7 @@ async function handleAgentMessage(device_id: string, msg: WsMessage) {
       if (msg.state === 'stopped') {
         const prev = mediaStates.get(device_id)
         mediaStates.delete(device_id)
+        pauseShown.delete(device_id)   // l'agent retire lui-même la carte à l'arrêt
         lastProgressSave.delete(device_id)
         lastCatalog.delete(device_id)
         void maybeAutoplayNext(device_id, prev)
@@ -275,8 +276,10 @@ async function handleAgentMessage(device_id: string, msg: WsMessage) {
           muted: msg.muted != null ? !!msg.muted : undefined,
           updated_at: Date.now(),
         }
+        const prevState = mediaStates.get(device_id)
         mediaStates.set(device_id, state)
         void persistProgress(device_id, state)
+        void pauseOverlay(device_id, prevState, state)
       }
       break
     }
@@ -322,6 +325,68 @@ async function handleAgentMessage(device_id: string, msg: WsMessage) {
       break
     }
   }
+}
+
+// ── Bandeau TV à la pause ───────────────────────────────────────────────────
+// Mise en pause (lecture → pause, même média) : on affiche la carte « lecture » sur la
+// TV et on la laisse tant que c'est en pause ; à la reprise, on la retire après un court
+// instant. Fait ici plutôt que dans l'agent : le Hub connaît le réglage overlay du
+// device, le vrai nom de l'app et l'affiche. Les ticks suivants de l'agent mettent la
+// carte à jour (« ⏸ En pause · APP », barre de progression).
+const pauseShown = new Set<string>()
+const pauseHideTimers = new Map<string, NodeJS.Timeout>()
+const SHORT_APP_LABEL: Record<string, string> = {
+  plex: 'Plex', youtube: 'YouTube', netflix: 'Netflix', tivimate: 'TiviMate', vlc: 'VLC',
+  justplayer: 'Just Player', mxplayer: 'MX Player', spotify: 'Spotify', disney: 'Disney+', kodi: 'Kodi',
+}
+
+async function pauseOverlay(deviceId: string, prev: MediaState | undefined, cur: MediaState): Promise<void> {
+  try {
+    const sameMedia = !!prev && prev.title === cur.title && prev.package === cur.package
+    if (cur.state === 'paused' && prev?.state === 'playing' && sameMedia) {
+      const t = pauseHideTimers.get(deviceId)
+      if (t) { clearTimeout(t); pauseHideTimers.delete(deviceId) }
+      if (pauseShown.has(deviceId)) return
+      pauseShown.add(deviceId)
+
+      let label = cur.app && SHORT_APP_LABEL[cur.app] ? SHORT_APP_LABEL[cur.app] : (cur.app || '')
+      if (cur.package) {
+        const { rows } = await db.execute({ sql: 'SELECT label FROM app_meta WHERE package = ?', args: [cur.package] })
+        const l = (rows[0] as any)?.label
+        if (l && !(cur.app && SHORT_APP_LABEL[cur.app])) label = String(l)
+      }
+      // Image : pochette publiée par l'app (YouTube…), sinon celle du lancement Hub si
+      // c'est bien ce média, sinon l'affiche retrouvée par titre.
+      const lc = lastCatalog.get(deviceId)
+      let image = cur.art || (lc?.thumb && lc.title && cur.title && sameTitle(lc.title, cur.title) ? lc.thumb : undefined)
+      const host = agents.get(deviceId)?.host
+      if (!image && host && cur.title) {
+        const qs = new URLSearchParams({ title: cur.title })
+        if (cur.package) qs.set('app', cur.package)
+        if (cur.media_id) qs.set('media_id', cur.media_id)
+        image = `http://${host}/api/artwork?${qs}`
+      }
+      const { notifyOverlayPlayer } = await import('./notify')
+      await notifyOverlayPlayer(deviceId, {
+        title: cur.title || label || 'Lecture',
+        message: 'En pause',
+        app_label: (label || 'Hub MediaCenter').toUpperCase(),
+        image,
+        image_kind: 'poster',
+        duration: 0,   // reste affichée tant que c'est en pause
+      })
+    } else if (cur.state === 'playing' && pauseShown.has(deviceId)) {
+      pauseShown.delete(deviceId)
+      const timer = setTimeout(async () => {
+        pauseHideTimers.delete(deviceId)
+        const { hideOverlay } = await import('./notify')
+        await hideOverlay(deviceId)
+      }, 3000)
+      pauseHideTimers.set(deviceId, timer)
+    } else if (!sameMedia) {
+      pauseShown.delete(deviceId)
+    }
+  } catch (e) { console.warn('[overlay] pause:', (e as Error).message) }
 }
 
 // Persiste l'avancement du média en cours (throttlé). On résout l'identité du média

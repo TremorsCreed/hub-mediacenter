@@ -315,7 +315,12 @@ async function persistProgress(deviceId: string, m: MediaState): Promise<void> {
     const titleKnown = !!(m.title && m.title.trim())
     const lcMatch = !!(lc && (titleKnown ? sameTitle(lc.title, m.title) : true))
     const psMatch = !!(ps && titleKnown && sameTitle(ps.title as string, m.title))
-    const catalogId = lcMatch ? lc!.catalog_id : (psMatch ? (ps.catalog_id as string) || null : null)
+    const rawCatalogId = lcMatch ? lc!.catalog_id : (psMatch ? (ps.catalog_id as string) || null : null)
+    // `app:<package>` n'est pas une identité de média : c'est l'id de la commande d'une
+    // reprise 'app', le même pour tous les contenus de l'app. L'agent le renvoie dans son
+    // state_update, d'où il arrive dans playback_state : on l'écarte ici, à l'endroit
+    // unique où se décide la clé, sinon tous les épisodes fusionnent sur une seule ligne.
+    const catalogId = rawCatalogId && !rawCatalogId.startsWith('app:') ? rawCatalogId : null
     const app = m.app || (psMatch ? (ps.app as string) : null) || null
     const title = (titleKnown ? m.title : null) || (lcMatch ? lc!.title : null) || (psMatch ? (ps.title as string) : null) || null
     // La clé reste basée sur `app` (le label) et non sur le package : `app` est une

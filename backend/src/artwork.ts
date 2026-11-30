@@ -12,9 +12,9 @@
 // et surtout on mémorise les échecs pour ne pas retaper l'API à chaque affichage.
 import { db } from './db'
 
-// Clé v3 (query ?api_key=) ou jeton v4 (JWT, en Authorization: Bearer). On accepte les
-// deux : David colle ce que TMDB lui donne sans se poser la question.
-const TMDB_KEY = (process.env.TMDB_API_KEY || '').trim()
+// Clé v3 (query ?api_key=) ou jeton v4 (JWT, en Authorization: Bearer), sous l'un ou
+// l'autre nom de variable : on accepte ce que TMDB donne sans se poser la question.
+const TMDB_KEY = (process.env.TMDB_API_KEY || process.env.TMDB_API_TOKEN || '').trim()
 const TMDB_IS_JWT = TMDB_KEY.startsWith('eyJ')
 export const tmdbConfigured = (): boolean => TMDB_KEY.length > 0
 

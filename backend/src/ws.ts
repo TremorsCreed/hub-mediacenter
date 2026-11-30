@@ -282,6 +282,38 @@ async function handleAgentMessage(device_id: string, msg: WsMessage) {
       await db.execute({ sql: 'UPDATE devices SET last_seen = ? WHERE id = ?', args: [Date.now(), device_id] })
       break
     }
+    case 'apps': {
+      // Inventaire des apps lançables du device. On met à jour les noms tout de suite et
+      // on ne redemande les images que pour les apps nouvelles ou mises à jour : l'agent
+      // se reconnecte à chaque redéploiement, renvoyer ~40 logos à chaque fois serait idiot.
+      const list = Array.isArray(msg.apps) ? (msg.apps as any[]) : []
+      const { rows } = await db.execute('SELECT package, version_code, icon FROM app_meta')
+      const known = new Map((rows as any[]).map(r => [String(r.package), r]))
+      const need: string[] = []
+      for (const a of list) {
+        const pkg = String(a.package ?? '')
+        if (!pkg) continue
+        const ver = Number(a.version_code) || 0
+        await db.execute({
+          sql: `INSERT INTO app_meta (package, label, version_code, updated_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT(package) DO UPDATE SET label = excluded.label, updated_at = excluded.updated_at`,
+          args: [pkg, String(a.label ?? pkg), ver, Date.now()],
+        })
+        const k = known.get(pkg)
+        if (!k || !k.icon || Number(k.version_code) !== ver) need.push(pkg)
+      }
+      if (need.length) agents.get(device_id)?.ws.send(JSON.stringify({ type: 'need_app_icons', packages: need }))
+      break
+    }
+    case 'app_icon': {
+      const pkg = String(msg.package ?? '')
+      if (!pkg || !msg.icon) break
+      await db.execute({
+        sql: `UPDATE app_meta SET icon = ?, banner = ?, version_code = ?, updated_at = ? WHERE package = ?`,
+        args: [String(msg.icon), msg.banner ? String(msg.banner) : null, Number(msg.version_code) || 0, Date.now(), pkg],
+      })
+      break
+    }
     case 'launchbox_reset_result': {
       console.log(`[launchbox] reset result from ${device_id}: killed=${msg.killed} relaunched=${msg.relaunched} — ${msg.detail}`)
       break

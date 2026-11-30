@@ -166,6 +166,12 @@ class HubService : Service() {
                     ip = getLocalIp(),
                     capabilities = buildCapabilities()
                 ))
+                // Noms et logos des apps pour l'affichage côté Hub (hors thread WS : le
+                // PackageManager peut prendre quelques centaines de ms).
+                cmdHandler.post {
+                    try { webSocket?.send(AppInventory.inventoryMessage(this@HubService)) }
+                    catch (e: Exception) { Log.w(TAG, "apps inventory: ${e.message}") }
+                }
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
@@ -211,6 +217,14 @@ class HubService : Service() {
                 val text = json.optString("text").ifEmpty { "Activité Hub" }
                 Log.i(TAG, "Notify: $text")
                 updateNotification(text)
+            }
+            "need_app_icons" -> cmdHandler.post {
+                val pkgs = json.optJSONArray("packages") ?: return@post
+                for (i in 0 until pkgs.length()) {
+                    val msg = try { AppInventory.iconMessage(this, pkgs.optString(i)) } catch (e: Exception) { null }
+                    msg?.let { webSocket?.send(it) }
+                }
+                Log.i(TAG, "Sent ${pkgs.length()} app icons")
             }
             "control" -> cmdHandler.post { try { handleControl(json) } catch (e: Exception) { Log.e(TAG, "handleControl", e) } }
             "overlay" -> {

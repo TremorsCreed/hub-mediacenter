@@ -8,6 +8,7 @@ import Toast from './Toast'
 import AddToPlaylist from './AddToPlaylist'
 import Artwork from './Artwork'
 import { ArtworkRef, ownArtworkUrl, fallbackArtworkUrl } from '../lib/artwork'
+import { useAppMeta, appName, AppLogo } from '../lib/apps'
 import {
   Play, Pause, Square, Rewind, FastForward, Radio, Music, MonitorPlay,
   Volume2, VolumeX, Minus, Plus, ArrowRightLeft, SkipForward, X, PanelRight, PanelBottom,
@@ -48,6 +49,7 @@ interface Props { dock: Dock; onToggleDock: () => void }
 // quelle que soit l'app (YouTube, Plex, Just Player, VLC…) via MediaSession.
 // Deux ancrages : barre en bas (horizontal) ou panneau à droite (vertical, plus d'infos).
 export default function NowPlayingBar({ dock, onToggleDock }: Props) {
+  const appMeta = useAppMeta()
   const deviceId = useCurrentDeviceId()
   const [now, setNow] = useState<MediaNow | null>(null)
   const [devices, setDevices] = useState<Device[]>([])
@@ -294,7 +296,9 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
   const livePos = playing ? m.position + (Date.now() - m.updated_at) : m.position
   const pos = scrub != null ? scrub : Math.min(livePos, m.duration || livePos)
   const hasBar = m.seekable && m.duration > 0
-  const appStyle = APP_STYLE[m.app ?? ''] ?? { label: m.app ?? 'Lecture', cls: 'bg-zinc-700/40 text-zinc-300' }
+  // Nom réel de l'app (remonté par l'agent) plutôt que le package brut, et son logo.
+  const appStyle = APP_STYLE[m.app ?? ''] ?? { label: appName(appMeta, m.app, m.package), cls: 'bg-zinc-700/40 text-zinc-300' }
+  const appLogo = <AppLogo meta={appMeta} pkg={m.package} size={12} />
 
   // Pochette : la MediaSession n'en expose pas toujours une exploitable (Crunchyroll
   // ne donne qu'un content://). On passe par Artwork, qui retrouve l'affiche par le
@@ -426,7 +430,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
             className="inline-flex items-center justify-center min-w-11 min-h-11 -ml-2 rounded text-zinc-300 hover:text-white transition-colors">
             <ChevronDown size={24} />
           </button>
-          <span className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${appStyle.cls}`}>{appStyle.label}</span>
+          <span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${appStyle.cls}`}>{appLogo}{appStyle.label}</span>
           <div className="flex-1" />
         </div>
 
@@ -508,7 +512,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
         </div>
         <div className="p-4 space-y-4 flex-1">
           <div>
-            <span className={`inline-block text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${appStyle.cls}`}>{appStyle.label}</span>
+            <span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${appStyle.cls}`}>{appLogo}{appStyle.label}</span>
             <div className="text-base text-zinc-100 font-semibold mt-1.5 line-clamp-3">{m.title || meta?.title || 'Lecture en cours'}</div>
             {device && <div className="text-xs text-zinc-400 mt-0.5">sur {device.name}</div>}
           </div>
@@ -572,7 +576,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
           <Artwork {...artRef} className="h-full w-full object-cover" />
         </div>
         <div className="min-w-0">
-          <span className={`inline-block text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${appStyle.cls}`}>{appStyle.label}</span>
+          <span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${appStyle.cls}`}>{appLogo}{appStyle.label}</span>
           <div className="text-sm text-zinc-100 truncate font-medium mt-0.5">{m.title || 'Lecture en cours'}</div>
           {device && <div className="text-[11px] text-zinc-400 truncate">sur {device.name}</div>}
         </div>

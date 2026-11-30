@@ -548,6 +548,18 @@ export async function initDb() {
   // next_up : l'app a enchaîné sur l'épisode suivant (media_id qui change alors que le
   // précédent était presque fini). La ligne reste visible dans « Reprendre » même à 0 %,
   // sinon une série dont on vient de finir un épisode disparaît de l'accueil.
+  // Nom lisible et logo des apps installées sur les devices, remontés par l'agent
+  // (PackageManager). Global par package : Crunchyroll a le même nom et le même logo
+  // sur le Shield et sur une Fire TV. Images en base64 (PNG), servies par /api/apps.
+  await db.execute(`CREATE TABLE IF NOT EXISTS app_meta (
+    package TEXT PRIMARY KEY,
+    label TEXT,
+    version_code BIGINT,
+    icon TEXT,
+    banner TEXT,
+    updated_at BIGINT
+  )`)
+
   for (const c of ['package TEXT', 'media_uri TEXT', 'media_id TEXT', 'next_up INTEGER DEFAULT 0']) {
     try { await db.execute(`ALTER TABLE playback_progress ADD COLUMN IF NOT EXISTS ${c}`) } catch {}
   }

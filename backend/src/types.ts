@@ -59,6 +59,9 @@ export type WsMessageType =
   | 'state_update'
   | 'media'
   | 'ping'
+  | 'apps'              // agent → hub : inventaire des apps lançables (nom, version)
+  | 'app_icon'          // agent → hub : logo (et bannière) d'une app, en base64
+  | 'need_app_icons'    // hub → agent : packages dont il manque le logo
   | 'pong'
   | 'play'
   | 'stop'

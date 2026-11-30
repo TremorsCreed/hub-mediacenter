@@ -4,6 +4,7 @@ import { api, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, Tr
 import CompanionFicheCard from '../components/CompanionFicheCard'
 import Artwork from '../components/Artwork'
 import { ArtworkRef, ownArtworkUrl, useDominantColor, rgba } from '../lib/artwork'
+import { useAppMeta, appName, AppLogo, AppMeta, appIconUrl } from '../lib/apps'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { useUser, initials } from '../UserContext'
 import { useFavorites } from '../FavoritesContext'
@@ -94,11 +95,11 @@ function isNextUp(it: ProgressItem): boolean {
   return Number(it.next_up) === 1 && it.position < it.duration * 0.02
 }
 
-function appLabel(pkg?: string): string {
+// Nom de l'app : celui remonté par l'agent quand on l'a, sinon la table locale, sinon
+// le dernier segment du package.
+function appLabel(meta: Map<string, AppMeta>, pkg?: string): string {
   if (!pkg) return "l'app"
-  if (PKG_LABEL[pkg]) return PKG_LABEL[pkg]
-  const last = pkg.split('.').filter(Boolean).pop() ?? pkg
-  return last.charAt(0).toUpperCase() + last.slice(1)
+  return meta.get(pkg)?.label || PKG_LABEL[pkg] || appName(meta, pkg, pkg)
 }
 
 // Conteneur de rangée scrollable horizontalement (flèches au desktop).
@@ -147,6 +148,7 @@ function RailLoading({ wide }: { wide?: boolean }) {
 }
 
 export default function UserDashboard() {
+  const appMeta = useAppMeta()
   const { currentUser, adminUnlocked } = useUser()
   const { favorites, toggle } = useFavorites()
   const { picks } = useCurrent()
@@ -272,7 +274,7 @@ export default function UserDashboard() {
       })
       // Hors Hub, on ne garantit que la réouverture : le dire plutôt que de laisser
       // croire à une reprise à la seconde près.
-      if (viaApp && !targetsMedia(it)) flash(`▶ ${appLabel(it.package)} ouvert`, true)
+      if (viaApp && !targetsMedia(it)) flash(`▶ ${appLabel(appMeta, it.package)} ouvert`, true)
       else flash(fromStart ? `▶ ${r.title}` : `⟲ ${r.title}`, true)
     } catch (e: any) { flash(`Échec : ${e.message}`, false) } finally { setLaunching(null) }
   }
@@ -491,7 +493,14 @@ export default function UserDashboard() {
                       <Artwork variant="backdrop" className="w-full h-full object-cover"
                         thumb={it.thumb} app={it.app} title={it.title} kind={it.iptv_type}
                         mediaId={it.media_id} mediaUri={it.media_uri} />
-                      {it.app === 'youtube' && (
+                      {/* Logo de l'app d'origine (comme « Reprendre » sur l'accueil Android TV) ;
+                          à défaut, l'ancien badge YouTube. */}
+                      {it.package && appIconUrl(appMeta, it.package) ? (
+                        <div className="absolute top-1.5 left-1.5 bg-black/65 backdrop-blur-sm rounded px-1 py-0.5 flex items-center gap-1" title={appLabel(appMeta, it.package)}>
+                          <AppLogo meta={appMeta} pkg={it.package} size={14} />
+                          <span className="text-[9px] font-bold uppercase tracking-wide text-white/90">{appLabel(appMeta, it.package)}</span>
+                        </div>
+                      ) : it.app === 'youtube' && (
                         <div className="absolute top-1.5 left-1.5 bg-black/65 backdrop-blur-sm rounded px-1.5 py-0.5">
                           <Youtube size={12} className="text-red-500" />
                         </div>
@@ -512,9 +521,9 @@ export default function UserDashboard() {
                   {/* Boutons explicites : reprendre à la position / relancer depuis le début */}
                   <div className="flex gap-1.5 mt-1.5">
                     <button onClick={() => resumePlay(it)} disabled={busy || noResume}
-                      title={viaApp && !targetsMedia(it) ? `Rouvre ${appLabel(it.package)} : l'app reprend là où elle en était` : undefined}
+                      title={viaApp && !targetsMedia(it) ? `Rouvre ${appLabel(appMeta, it.package)} : l'app reprend là où elle en était` : undefined}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 disabled:opacity-40">
-                      <Play size={13} fill="currentColor" /> {viaApp && !targetsMedia(it) ? `Ouvrir ${appLabel(it.package)}` : 'Reprendre'}
+                      <Play size={13} fill="currentColor" /> {viaApp && !targetsMedia(it) ? `Ouvrir ${appLabel(appMeta, it.package)}` : 'Reprendre'}
                     </button>
                     <button onClick={() => resumePlay(it, true)} disabled={busy || (viaApp && !targetsMedia(it))} title="Relancer depuis le début"
                       className="inline-flex items-center justify-center px-2 py-1.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs hover:border-zinc-500 disabled:opacity-40">

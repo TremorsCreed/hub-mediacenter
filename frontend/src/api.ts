@@ -49,6 +49,16 @@ export interface User {
 // Personnalisation du dashboard : liste ordonnée des rangées avec leur état actif.
 export interface DashboardPrefs {
   rails: { id: string; on: boolean }[]
+  apps?: AppsPrefs
+}
+
+// Rangée « Applications » : ordre choisi, apps masquées, filtre Amazon. Les packages
+// viennent de tous les devices du profil : l'ordre d'une TV n'efface pas celui d'une autre.
+export interface AppsPrefs {
+  order?: string[]       // packages dans l'ordre voulu ; les autres suivent (usage, puis nom)
+  hidden?: string[]      // masquées explicitement
+  shown?: string[]       // affichées explicitement malgré le filtre Amazon
+  hide_amazon?: boolean  // masque les apps système Amazon (Prime Video reste)
 }
 
 // Élément « Reprendre » (continue watching) issu de playback_progress.

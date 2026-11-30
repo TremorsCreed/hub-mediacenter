@@ -2,6 +2,7 @@
 // backend). Évite d'afficher « com.crunchyroll.crunchyroid » : on montre « Crunchyroll »
 // et son logo, comme l'accueil Android TV.
 import { useEffect, useState } from 'react'
+import type { AppsPrefs } from '../api'
 
 export interface AppMeta { package: string; label: string; has_icon: boolean; has_banner: boolean; v: number }
 
@@ -86,4 +87,57 @@ export function AppLogo({ meta, pkg, size = 16, className = '' }: {
   if (!url) return null
   return <img src={url} alt="" width={size} height={size} loading="lazy"
     className={`rounded-[22%] object-contain shrink-0 ${className}`} style={{ width: size, height: size }} />
+}
+
+// ── Personnalisation de la rangée « Applications » ──────────────────────────────
+// Prime Video est un service qu'on regarde, pas une app système : le filtre le garde.
+const AMAZON_KEEP = new Set(['com.amazon.amazonvideo.livingroom', 'com.amazon.avod.thirdpartyclient'])
+
+export function isAmazonSystemApp(a: AppMeta): boolean {
+  if (AMAZON_KEEP.has(a.package)) return false
+  return a.package.startsWith('com.amazon.') || a.package.startsWith('amazon.') || /^amazon/i.test(a.label)
+}
+
+export function isAppVisible(a: AppMeta, p: AppsPrefs | undefined): boolean {
+  if (p?.shown?.includes(a.package)) return true
+  if (p?.hidden?.includes(a.package)) return false
+  return !(p?.hide_amazon && isAmazonSystemApp(a))
+}
+
+// Applique l'ordre choisi : les apps listées d'abord dans cet ordre, puis les autres dans
+// l'ordre reçu (usage récent puis nom, calculé par le backend).
+export function orderApps(apps: AppMeta[], p: AppsPrefs | undefined): AppMeta[] {
+  const idx = new Map((p?.order ?? []).map((pkg, i) => [pkg, i]))
+  return apps
+    .map((a, i) => ({ a, i }))
+    .sort((x, y) => {
+      const ox = idx.get(x.a.package), oy = idx.get(y.a.package)
+      if (ox != null && oy != null) return ox - oy
+      if (ox != null) return -1
+      if (oy != null) return 1
+      return x.i - y.i
+    })
+    .map(x => x.a)
+}
+
+// Déplace une app dans la liste affichée et renvoie le nouvel ordre complet : celui
+// de ce device d'abord, puis les packages des autres devices déjà ordonnés.
+export function moveAppOrder(list: AppMeta[], i: number, dir: number, p: AppsPrefs | undefined): string[] {
+  const j = i + dir
+  const pkgs = list.map(a => a.package)
+  if (j < 0 || j >= pkgs.length) return p?.order ?? pkgs
+  ;[pkgs[i], pkgs[j]] = [pkgs[j], pkgs[i]]
+  const here = new Set(pkgs)
+  return [...pkgs, ...(p?.order ?? []).filter(x => !here.has(x))]
+}
+
+export function toggleAppVisible(a: AppMeta, p: AppsPrefs | undefined): AppsPrefs {
+  const hidden = new Set(p?.hidden ?? []), shown = new Set(p?.shown ?? [])
+  if (isAppVisible(a, p)) { hidden.add(a.package); shown.delete(a.package) }
+  else {
+    hidden.delete(a.package)
+    // Encore masquée par le filtre Amazon : on la force visible.
+    if (p?.hide_amazon && isAmazonSystemApp(a)) shown.add(a.package)
+  }
+  return { ...p, hidden: [...hidden], shown: [...shown] }
 }

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, TraktDiscover, TraktDiscoverItem, CompanionInboxItem, Playlist, PlaylistItem, playbackTargets } from '../api'
+import { api, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, AppsPrefs, TraktDiscover, TraktDiscoverItem, CompanionInboxItem, Playlist, PlaylistItem, playbackTargets } from '../api'
 import CompanionFicheCard from '../components/CompanionFicheCard'
 import Artwork from '../components/Artwork'
 import { ArtworkRef, ownArtworkUrl, useDominantColor, rgba } from '../lib/artwork'
-import { useAppMeta, appName, AppLogo, AppMeta, appIconUrl, useDeviceApps, launchApp } from '../lib/apps'
+import { useAppMeta, appName, AppLogo, AppMeta, appIconUrl, useDeviceApps, launchApp, orderApps, isAppVisible, isAmazonSystemApp, moveAppOrder, toggleAppVisible } from '../lib/apps'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { useUser, initials } from '../UserContext'
 import { useFavorites } from '../FavoritesContext'
@@ -12,7 +12,7 @@ import { useCurrent } from '../CurrentContext'
 import Toast from '../components/Toast'
 import {
   Heart, Play, Loader2, Tv, Film, Gamepad2, MonitorPlay, Radio, Compass, ListMusic,
-  RotateCcw, Settings2, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, X, Youtube, Bookmark, TrendingUp, Dices, LayoutGrid,
+  RotateCcw, Settings2, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, X, Youtube, Bookmark, TrendingUp, Dices, LayoutGrid, Eye, EyeOff,
 } from 'lucide-react'
 
 // ── Rangées disponibles + ordre par défaut ───────────────────────────────────
@@ -177,6 +177,8 @@ export default function UserDashboard() {
   const [defaultPlaylistLoading, setDefaultPlaylistLoading] = useState(true)
   const [editing, setEditing] = useState(false)
   const [rails, setRails] = useState(() => normalizeRails(currentUser?.dashboard_prefs))
+  const [appsPrefs, setAppsPrefs] = useState<AppsPrefs | undefined>(() => currentUser?.dashboard_prefs?.apps)
+  const [editingApps, setEditingApps] = useState(false)
   const [autoplay, setAutoplay] = useState(currentUser?.autoplay_next ?? true)
   // URL réellement affichée par le hero : sert à en extraire la teinte dominante (le
   // repli généré est une image comme une autre, donc le hero reste coloré sans visuel).
@@ -241,8 +243,17 @@ export default function UserDashboard() {
   // ── Persistance perso (self-service) ───────────────────────────────────────
   const saveRails = (next: { id: RailId; on: boolean }[]) => {
     setRails(next)
-    if (currentUser) api.users.savePrefs(currentUser.id, { dashboard_prefs: { rails: next } }).catch(() => {})
+    // Les prefs d'accueil sont enregistrées d'un bloc : on renvoie aussi celles des apps,
+    // sinon réordonner une rangée effacerait l'ordre des applications.
+    if (currentUser) api.users.savePrefs(currentUser.id, { dashboard_prefs: { rails: next, apps: appsPrefs } }).catch(() => {})
   }
+  const saveAppsPrefs = (next: AppsPrefs) => {
+    setAppsPrefs(next)
+    if (currentUser) api.users.savePrefs(currentUser.id, { dashboard_prefs: { rails, apps: next } }).catch(() => {})
+  }
+  const orderedApps = orderApps(deviceApps, appsPrefs)
+  const visibleApps = orderedApps.filter(a => isAppVisible(a, appsPrefs))
+  const hasAmazonApps = deviceApps.some(isAmazonSystemApp)
   const moveRail = (i: number, dir: number) => {
     const j = i + dir
     if (j < 0 || j >= rails.length) return
@@ -393,7 +404,7 @@ export default function UserDashboard() {
   const enabled = rails.filter(r => r.on).map(r => r.id)
 
   return (
-    <div className="space-y-7 max-w-6xl">
+    <div className="space-y-7 w-full">
       {/* En-tête */}
       <div className="flex items-center gap-3 flex-wrap">
         {currentUser && (
@@ -670,9 +681,25 @@ export default function UserDashboard() {
         if (id === 'apps') {
           if (appsLoading && !deviceApps.length) return <Rail key={id} icon={LayoutGrid} title={RAIL_META.apps.label}><RailLoading wide /></Rail>
           if (!deviceApps.length) return null
+          const appsHeader = (
+            <div className="flex items-center gap-1.5">
+              {hasAmazonApps && (
+                <button onClick={() => saveAppsPrefs({ ...appsPrefs, hide_amazon: !appsPrefs?.hide_amazon })}
+                  title="Masquer les apps système Amazon (Prime Video reste affichée)"
+                  className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-xs font-semibold transition-colors ${appsPrefs?.hide_amazon ? 'bg-amber-500/25 text-amber-200' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}>
+                  {appsPrefs?.hide_amazon ? <EyeOff size={14} /> : <Eye size={14} />} {appsPrefs?.hide_amazon ? 'Amazon masquées' : 'Masquer Amazon'}
+                </button>
+              )}
+              <button onClick={() => setEditingApps(true)} title="Ordre et apps affichées"
+                className="w-8 h-8 inline-flex items-center justify-center rounded-full bg-zinc-800 text-zinc-300 hover:bg-zinc-700">
+                <Settings2 size={14} />
+              </button>
+            </div>
+          )
           return (
-            <Rail key={id} icon={LayoutGrid} title={RAIL_META.apps.label} count={deviceApps.length}>
-              {deviceApps.map(a => {
+            <Rail key={id} icon={LayoutGrid} title={RAIL_META.apps.label} count={visibleApps.length} headerExtra={appsHeader}>
+              {!visibleApps.length && <div className="text-sm text-zinc-500 py-6">Toutes les apps sont masquées : la roue permet d'en réafficher.</div>}
+              {visibleApps.map(a => {
                 const busy = launching === `app:${a.package}`
                 const banner = a.has_banner ? appIconUrl(appMeta, a.package, 'banner') ?? `/api/apps/${encodeURIComponent(a.package)}/icon?variant=banner&v=${a.v}` : null
                 const icon = `/api/apps/${encodeURIComponent(a.package)}/icon?v=${a.v}`
@@ -788,6 +815,53 @@ export default function UserDashboard() {
                   <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${autoplay ? 'translate-x-4' : 'translate-x-0.5'}`} />
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Réglage de la rangée « Applications » : ordre + visibilité, apps du device choisi. */}
+      {editingApps && (
+        <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setEditingApps(false)}>
+          <div role="dialog" aria-label="Applications affichées"
+            className="bg-zinc-900 border border-zinc-700 rounded-xl w-full max-w-md shadow-2xl flex flex-col max-h-[85vh]" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+              <div>
+                <h3 className="font-semibold">Applications</h3>
+                <div className="text-[11px] text-zinc-500">Ordre et visibilité, pour ton profil</div>
+              </div>
+              <button onClick={() => setEditingApps(false)} className="text-zinc-500 hover:text-white"><X size={18} /></button>
+            </div>
+            {hasAmazonApps && (
+              <div className="flex items-center gap-2 mx-5 mt-4 bg-zinc-800/60 rounded-lg px-3 py-2">
+                <div className="flex-1">
+                  <div className="text-sm">Masquer les apps Amazon</div>
+                  <div className="text-[11px] text-zinc-500">Apps système des Fire TV ; Prime Video reste affichée</div>
+                </div>
+                <button onClick={() => saveAppsPrefs({ ...appsPrefs, hide_amazon: !appsPrefs?.hide_amazon })} role="switch" aria-checked={!!appsPrefs?.hide_amazon} aria-label="Masquer les apps Amazon"
+                  className={`relative w-10 h-6 rounded-full transition-colors shrink-0 ${appsPrefs?.hide_amazon ? 'bg-amber-500' : 'bg-zinc-600'}`}>
+                  <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${appsPrefs?.hide_amazon ? 'translate-x-4' : 'translate-x-0.5'}`} />
+                </button>
+              </div>
+            )}
+            <div className="p-5 space-y-1.5 overflow-y-auto">
+              {orderedApps.map((a, i) => {
+                const on = isAppVisible(a, appsPrefs)
+                return (
+                  <div key={a.package} className={`flex items-center gap-2 bg-zinc-800/60 rounded-lg px-3 py-1.5 ${on ? '' : 'opacity-50'}`}>
+                    <AppLogo meta={appMeta} pkg={a.package} size={22} />
+                    <span className="flex-1 text-sm truncate" title={a.package}>{a.label}</span>
+                    <button onClick={() => saveAppsPrefs({ ...appsPrefs, order: moveAppOrder(orderedApps, i, -1, appsPrefs) })} disabled={i === 0} aria-label={`Monter ${a.label}`}
+                      className="w-8 h-8 inline-flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-zinc-700 disabled:opacity-30"><ArrowUp size={15} /></button>
+                    <button onClick={() => saveAppsPrefs({ ...appsPrefs, order: moveAppOrder(orderedApps, i, 1, appsPrefs) })} disabled={i === orderedApps.length - 1} aria-label={`Descendre ${a.label}`}
+                      className="w-8 h-8 inline-flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-zinc-700 disabled:opacity-30"><ArrowDown size={15} /></button>
+                    <button onClick={() => saveAppsPrefs(toggleAppVisible(a, appsPrefs))} role="switch" aria-checked={on} aria-label={`Afficher ${a.label}`}
+                      className={`relative w-10 h-6 rounded-full transition-colors shrink-0 ${on ? 'bg-amber-500' : 'bg-zinc-600'}`}>
+                      <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${on ? 'translate-x-4' : 'translate-x-0.5'}`} />
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           </div>
         </div>

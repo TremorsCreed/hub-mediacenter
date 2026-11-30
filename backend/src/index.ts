@@ -28,6 +28,7 @@ import spotifyRouter from './routes/spotify'
 import companionRouter from './routes/companion'
 import llmRouter from './routes/llm'
 import settingsRouter from './routes/settings'
+import artworkRouter from './routes/artwork'
 import { attachUser, requireAdmin } from './auth'
 import { preloadAll as preloadIptvVod, hydrate as hydrateIptvCache, loadRefreshSetting as loadIptvRefreshSetting } from './iptvVodCache'
 import { backfillWorks } from './migrations/backfillWorks'
@@ -69,6 +70,7 @@ app.use('/api/credentials', requireAdmin, credentialsRouter)
 app.use('/api/iptv', iptvRouter)
 app.use('/api/control', controlRouter)
 app.use('/api/launchbox', launchboxRouter)
+app.use('/api/artwork', artworkRouter)
 
 app.get('/health', (_req, res) => res.json({ ok: true, ts: Date.now() }))
 app.get('/api/version', (_req, res) => res.json(BUILD))

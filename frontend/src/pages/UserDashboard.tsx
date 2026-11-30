@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, TraktDiscover, TraktDiscoverItem, CompanionInboxItem, Playlist, PlaylistItem, playbackTargets } from '../api'
 import CompanionFicheCard from '../components/CompanionFicheCard'
+import Artwork from '../components/Artwork'
+import { ArtworkRef, ownArtworkUrl, useDominantColor, rgba } from '../lib/artwork'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { useUser, initials } from '../UserContext'
 import { useFavorites } from '../FavoritesContext'
@@ -27,6 +29,12 @@ const DEFAULT_RAILS: { id: RailId; on: boolean }[] = [
 ]
 
 const KIND_LABEL: Record<string, string> = { series: 'Série', show: 'Série', playlist: 'Playlist', movie: 'Film', vod: 'Film' }
+
+// Fondus du hero. Le halo (jaquette floutée) s'efface complètement vers la gauche ;
+// l'affiche nette ne se dissout que sur son tiers gauche, pour rester lisible tout en
+// se raccordant au halo sans arête.
+const HERO_HALO_FADE = 'linear-gradient(to left, #000 0%, rgba(0,0,0,0.75) 45%, transparent 100%)'
+const HERO_POSTER_FADE = 'linear-gradient(to left, #000 0%, #000 72%, transparent 100%)'
 
 // Fusionne les prefs stockées avec la liste par défaut (ids inconnus ignorés, manquants ajoutés).
 function normalizeRails(prefs: DashboardPrefs | null | undefined): { id: RailId; on: boolean }[] {
@@ -56,15 +64,8 @@ const QUICK_TILES: { label: string; to: string; icon: typeof Tv; grad: string }[
   { label: 'Playlists', to: '/playlists', icon: ListMusic, grad: 'from-rose-600/30 to-rose-900/5' },
 ]
 
-const APP_ICON: Record<string, typeof Tv> = { iptv: Radio, plex: Film, launchbox: Gamepad2, catalog: MonitorPlay, companion: Compass }
 // Libellé de la source d'un favori (Plex / IPTV / Jeu …), affiché en badge sur la carte.
 const SOURCE_LABEL: Record<string, string> = { iptv: 'IPTV', plex: 'Plex', launchbox: 'Jeu', catalog: 'Catalogue', companion: 'Fiche' }
-function favImg(f: Favorite): string {
-  if (!f.thumb) return ''
-  if (f.app === 'launchbox') return f.thumb
-  if (f.app === 'plex') return api.plex.imageUrl(f.thumb)
-  return api.iptv.imageUrl(f.thumb)
-}
 // Nom lisible d'une app repérée via MediaSession. L'agent envoie déjà un label pour
 // les apps qu'il connaît et retombe sur le package brut sinon : on rattrape ici les
 // plus courantes, puis on se contente du dernier segment du package.
@@ -84,13 +85,6 @@ function appLabel(pkg?: string): string {
   if (PKG_LABEL[pkg]) return PKG_LABEL[pkg]
   const last = pkg.split('.').filter(Boolean).pop() ?? pkg
   return last.charAt(0).toUpperCase() + last.slice(1)
-}
-
-function plImg(it: PlaylistItem): string {
-  if (!it.thumb) return ''
-  if (it.app === 'launchbox') return it.thumb
-  if (it.app === 'plex') return api.plex.imageUrl(it.thumb)
-  return api.iptv.imageUrl(it.thumb)
 }
 
 // Conteneur de rangée scrollable horizontalement (flèches au desktop).
@@ -159,6 +153,10 @@ export default function UserDashboard() {
   const [editing, setEditing] = useState(false)
   const [rails, setRails] = useState(() => normalizeRails(currentUser?.dashboard_prefs))
   const [autoplay, setAutoplay] = useState(currentUser?.autoplay_next ?? true)
+  // URL réellement affichée par le hero : sert à en extraire la teinte dominante (le
+  // repli généré est une image comme une autre, donc le hero reste coloré sans visuel).
+  const [heroImg, setHeroImg] = useState<string>()
+  const heroTint = useDominantColor(heroImg)
 
   useEffect(() => { api.devices.list().then(all => { const ds = playbackTargets(all); setDevices(ds); reconcile(ds) }).catch(() => {}) }, [])
   // Rafraîchit « Reprendre »/« On Deck » au montage, au retour sur l'onglet et
@@ -341,13 +339,8 @@ export default function UserDashboard() {
   }
 
   // « En cours » (favori du moment) : image résolue selon la source, ouverture ciblée.
-  const pickImg = (p: typeof picks[number]): string => {
-    if (!p.thumb) return ''
-    if (p.kind === 'playlist') return p.thumb
-    if (p.app === 'plex') return api.plex.imageUrl(p.thumb)
-    if (p.app === 'iptv') return api.iptv.imageUrl(p.thumb)
-    return p.thumb
-  }
+  const pickImg = (p: typeof picks[number]): string =>
+    p.kind === 'playlist' ? (p.thumb ?? '') : ownArtworkUrl({ thumb: p.thumb, app: p.app })
   const openPick = (p: typeof picks[number]) => {
     if (p.kind === 'playlist' && p.playlist_id != null) { navigate(`/playlists/${p.playlist_id}`); return }
     navigate(p.app === 'plex' ? '/catalog/plex' : '/catalog/iptv')
@@ -357,9 +350,18 @@ export default function UserDashboard() {
   const heroResume = resume[0]
   const heroOnDeck = !heroResume ? onDeck[0] : undefined
   const hero = heroResume
-    ? { img: heroResume.thumb, kicker: 'Reprendre la lecture', title: heroResume.title ?? 'Lecture', percent: heroResume.percent, remain: heroResume.duration - heroResume.position, cta: 'Reprendre', action: () => resumePlay(heroResume) }
+    ? {
+        art: { thumb: heroResume.thumb, app: heroResume.app, title: heroResume.title, kind: heroResume.iptv_type, mediaId: heroResume.media_id, mediaUri: heroResume.media_uri } as ArtworkRef,
+        kicker: 'Reprendre la lecture', title: heroResume.title ?? 'Lecture', percent: heroResume.percent,
+        remain: heroResume.duration - heroResume.position, cta: 'Reprendre', action: () => resumePlay(heroResume),
+      }
     : heroOnDeck
-      ? { img: api.plex.imageUrl(heroOnDeck.thumb), kicker: 'À suivre sur Plex', title: `${heroOnDeck.grandparentTitle ?? heroOnDeck.title}${heroOnDeck.parentIndex != null && heroOnDeck.index != null ? ` · S${heroOnDeck.parentIndex}E${heroOnDeck.index}` : ''}`, percent: 0, remain: 0, cta: 'Regarder', action: () => onDeckPlay(heroOnDeck) }
+      ? {
+          art: { thumb: heroOnDeck.thumb, app: 'plex', title: heroOnDeck.grandparentTitle ?? heroOnDeck.title, kind: 'series' } as ArtworkRef,
+          kicker: 'À suivre sur Plex',
+          title: `${heroOnDeck.grandparentTitle ?? heroOnDeck.title}${heroOnDeck.parentIndex != null && heroOnDeck.index != null ? ` · S${heroOnDeck.parentIndex}E${heroOnDeck.index}` : ''}`,
+          percent: 0, remain: 0, cta: 'Regarder', action: () => onDeckPlay(heroOnDeck),
+        }
       : null
 
   const enabled = rails.filter(r => r.on).map(r => r.id)
@@ -387,26 +389,36 @@ export default function UserDashboard() {
         </button>
       </div>
 
-      {/* Hero cinématique */}
+      {/* Hero cinématique : l'affiche est posée à droite et sa couleur se diffuse vers
+          la gauche (halo flou de la jaquette + dégradé teinté), pour que le bloc entier
+          paraisse habillé par l'image sans jamais montrer de bord net. */}
       {hero && (
-        <div className="relative overflow-hidden rounded-2xl border border-zinc-800 h-52 sm:h-64">
-          {hero.img && <img src={hero.img} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-40" />}
-          <div className="absolute inset-0 bg-gradient-to-r from-zinc-950 via-zinc-950/85 to-zinc-950/30" />
-          <div className="relative h-full flex items-center gap-5 p-5 sm:p-7">
-            {hero.img && (
-              <img src={hero.img} alt={hero.title}
-                className="hidden sm:block h-full aspect-[2/3] object-cover rounded-lg shadow-2xl shrink-0 ring-1 ring-white/10"
-                onError={e => { e.currentTarget.style.display = 'none' }} />
-            )}
-            <div className="min-w-0">
+        <div className="relative overflow-hidden rounded-2xl border border-zinc-800 h-52 sm:h-72">
+          <div className="absolute inset-0" style={{
+            background: `linear-gradient(100deg, #09090b 0%, ${rgba(heroTint, 0.10)} 40%, ${rgba(heroTint, 0.38)} 72%, ${rgba(heroTint, 0.68)} 100%)`,
+          }} />
+          {/* Halo : la jaquette elle-même, floutée et étalée — c'est elle qui colore le fond. */}
+          {heroImg && (
+            <img src={heroImg} alt="" aria-hidden
+              className="absolute inset-y-0 right-0 h-full w-3/4 object-cover blur-3xl scale-150 opacity-70 pointer-events-none"
+              style={{ maskImage: HERO_HALO_FADE, WebkitMaskImage: HERO_HALO_FADE }} />
+          )}
+          {/* Affiche nette, bord gauche fondu dans le halo. */}
+          <Artwork {...hero.art} variant="poster" loading="eager" onResolved={setHeroImg} alt=""
+            className="absolute inset-y-0 right-0 h-full aspect-[2/3] object-cover pointer-events-none"
+            style={{ maskImage: HERO_POSTER_FADE, WebkitMaskImage: HERO_POSTER_FADE }} />
+          {/* Voile de lisibilité côté texte (transparent à droite : l'affiche reste nette). */}
+          <div className="absolute inset-0 bg-gradient-to-r from-zinc-950 via-zinc-950/70 to-transparent" />
+          <div className="relative h-full flex items-center p-5 sm:p-7">
+            <div className="min-w-0 max-w-[calc(100%-7rem)] sm:max-w-[calc(100%-13rem)]">
               <div className="text-[11px] uppercase tracking-widest text-amber-400 font-semibold mb-1.5">{hero.kicker}</div>
-              <h2 className="text-2xl sm:text-3xl font-bold leading-tight line-clamp-2">{hero.title}</h2>
+              <h2 className="text-2xl sm:text-3xl font-bold leading-tight line-clamp-2 drop-shadow-lg">{hero.title}</h2>
               {hero.percent > 0 && (
                 <div className="mt-3 max-w-md">
                   <div className="h-1.5 bg-white/15 rounded-full overflow-hidden">
                     <div className="h-full bg-amber-500 rounded-full" style={{ width: `${hero.percent}%` }} />
                   </div>
-                  <div className="text-xs text-zinc-400 mt-1.5">Il te reste {fmt(hero.remain)}</div>
+                  <div className="text-xs text-zinc-300 mt-1.5">Il te reste {fmt(hero.remain)}</div>
                 </div>
               )}
               <button onClick={hero.action}
@@ -428,9 +440,10 @@ export default function UserDashboard() {
                 <button key={p.key} onClick={() => openPick(p)}
                   className="hover-pop group relative w-44 shrink-0 snap-start text-left">
                   <div className="relative w-full aspect-video bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
-                    {pickImg(p)
-                      ? <img src={pickImg(p)} alt={p.title ?? ''} loading="lazy" className="w-full h-full object-cover" onError={e => { e.currentTarget.style.display = 'none' }} />
-                      : <div className="w-full h-full flex items-center justify-center text-zinc-700">{p.kind === 'playlist' ? <ListMusic size={26} /> : <Film size={26} />}</div>}
+                    {p.kind === 'playlist' && !pickImg(p)
+                      ? <div className="w-full h-full flex items-center justify-center text-zinc-700"><ListMusic size={26} /></div>
+                      : <Artwork variant="backdrop" className="w-full h-full object-cover"
+                          thumb={p.thumb} app={p.app} title={p.title} kind={p.kind} />}
                     <div className="absolute top-1.5 left-1.5 bg-black/65 backdrop-blur-sm rounded px-1.5 py-0.5 flex items-center gap-1">
                       <Bookmark size={10} className="text-amber-300" fill="currentColor" />
                       <span className="text-[9px] font-bold uppercase tracking-wide text-amber-300">{KIND_LABEL[p.kind] ?? p.kind}</span>
@@ -460,11 +473,14 @@ export default function UserDashboard() {
                   <button onClick={() => resumePlay(it)} disabled={busy}
                     className="w-full text-left disabled:opacity-50 block">
                     <div className="relative w-full aspect-video bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
-                      {it.app === 'youtube'
-                        ? <div className="w-full h-full flex items-center justify-center bg-red-600/90"><Youtube size={40} className="text-white" /></div>
-                        : it.thumb
-                          ? <img src={it.thumb} alt={it.title ?? ''} loading="lazy" className="w-full h-full object-cover" onError={e => { e.currentTarget.style.display = 'none' }} />
-                          : <div className="w-full h-full flex items-center justify-center text-zinc-700"><Film size={28} /></div>}
+                      <Artwork variant="backdrop" className="w-full h-full object-cover"
+                        thumb={it.thumb} app={it.app} title={it.title} kind={it.iptv_type}
+                        mediaId={it.media_id} mediaUri={it.media_uri} />
+                      {it.app === 'youtube' && (
+                        <div className="absolute top-1.5 left-1.5 bg-black/65 backdrop-blur-sm rounded px-1.5 py-0.5">
+                          <Youtube size={12} className="text-red-500" />
+                        </div>
+                      )}
                       <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center">
                         <div className="w-11 h-11 rounded-full bg-amber-500/90 text-zinc-950 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                           <Play size={18} fill="currentColor" />
@@ -506,16 +522,13 @@ export default function UserDashboard() {
               {favorites.length === 0 ? (
                 <div className="text-sm text-zinc-600 py-6">Ajoute des chaînes, films ou jeux avec le ♥ dans le catalogue.</div>
               ) : favorites.map(f => {
-                const Icon = APP_ICON[f.app] ?? Tv
                 const busy = launching === `${f.app}:${f.ref_id}`
-                const src = favImg(f)
                 return (
                   <div key={`${f.app}:${f.ref_id}`} className="hover-pop group relative w-32 shrink-0 snap-start">
                     <button onClick={() => launchFav(f)} disabled={busy}
                       className="w-full aspect-[2/3] bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden hover:border-amber-500/60 transition-colors text-left disabled:opacity-50 block">
-                      {src
-                        ? <img src={src} alt={f.title ?? ''} loading="lazy" className="w-full h-full object-cover" onError={e => { e.currentTarget.style.display = 'none' }} />
-                        : <div className="w-full h-full flex items-center justify-center text-zinc-700"><Icon size={26} /></div>}
+                      <Artwork className="w-full h-full object-cover"
+                        thumb={f.thumb} app={f.app} title={f.title} kind={f.ref_type} />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-end p-2">
                         <div className="text-xs font-medium line-clamp-2">{f.title}</div>
                         <div className="flex items-center gap-1 mt-1 text-amber-400 text-xs">
@@ -554,16 +567,13 @@ export default function UserDashboard() {
           return (
             <Rail key={id} icon={ListMusic} title={defaultPlaylist.name} count={playlistPlayable.length} headerExtra={surpriseBtn}>
               {playlistPlayable.map(it => {
-                const Icon = APP_ICON[it.app] ?? Tv
                 const busy = launching === `pl:${it.id}`
-                const src = plImg(it)
                 return (
                   <button key={it.id} onClick={() => launchPlaylistItem(it)} disabled={busy}
                     className="hover-pop group relative w-32 shrink-0 snap-start text-left disabled:opacity-50">
                     <div className="relative w-full aspect-[2/3] bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
-                      {src
-                        ? <img src={src} alt={it.title ?? ''} loading="lazy" className="w-full h-full object-cover" onError={e => { e.currentTarget.style.display = 'none' }} />
-                        : <div className="w-full h-full flex items-center justify-center text-zinc-700"><Icon size={26} /></div>}
+                      <Artwork className="w-full h-full object-cover"
+                        thumb={it.thumb} app={it.app} title={it.title} kind={it.ref_type} />
                       <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center">
                         <div className="w-11 h-11 rounded-full bg-amber-500/90 text-zinc-950 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                           <Play size={18} fill="currentColor" />
@@ -602,9 +612,8 @@ export default function UserDashboard() {
                   <button key={it.ratingKey} onClick={() => onDeckPlay(it)} disabled={busy}
                     className="hover-pop group relative w-60 shrink-0 snap-start text-left disabled:opacity-50">
                     <div className="relative w-full aspect-video bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
-                      {it.thumb
-                        ? <img src={api.plex.imageUrl(it.thumb)} alt={it.title} loading="lazy" className="w-full h-full object-cover" onError={e => { e.currentTarget.style.display = 'none' }} />
-                        : <div className="w-full h-full flex items-center justify-center text-zinc-700"><Film size={28} /></div>}
+                      <Artwork variant="backdrop" className="w-full h-full object-cover"
+                        thumb={it.thumb} app="plex" title={it.grandparentTitle ?? it.title} kind="series" />
                       <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center">
                         <div className="w-11 h-11 rounded-full bg-amber-500/90 text-zinc-950 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                           <Play size={18} fill="currentColor" />
@@ -657,9 +666,8 @@ export default function UserDashboard() {
               <button key={`${item.type}-${item.ids?.trakt ?? item.title}-${i}`} onClick={() => discoverPlay(item)}
                 className="hover-pop group relative w-32 shrink-0 snap-start text-left">
                 <div className="relative w-full aspect-[2/3] bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
-                  {item.poster
-                    ? <img src={item.poster} alt={item.title} loading="lazy" className="w-full h-full object-cover" onError={e => { e.currentTarget.style.display = 'none' }} />
-                    : <div className="w-full h-full flex items-center justify-center text-zinc-700">{item.type === 'show' ? <Tv size={24} /> : <Film size={24} />}</div>}
+                  <Artwork className="w-full h-full object-cover"
+                    thumb={item.poster} title={item.title} kind={item.type === 'show' ? 'series' : 'movie'} />
                   <div className="absolute top-1.5 left-1.5 bg-black/65 backdrop-blur-sm rounded px-1.5 py-0.5">
                     <span className="text-[9px] font-bold uppercase tracking-wide text-amber-300">{item.type === 'show' ? 'Série' : 'Film'}</span>
                   </div>

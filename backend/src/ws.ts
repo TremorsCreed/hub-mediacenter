@@ -17,6 +17,9 @@ interface ConnectedAgent {
   ws: WebSocket
   device_id: string
   isAlive: boolean
+  // Hôte par lequel l'agent joint le Hub (ex. 192.168.1.15:8020). C'est la seule adresse
+  // dont on sait qu'elle marche depuis la TV : sert à réécrire les URLs d'images d'overlay.
+  host?: string
 }
 
 export const agents = new Map<string, ConnectedAgent>()
@@ -71,7 +74,7 @@ export function setupWebSocket(server: Server) {
       try { prev.ws.terminate() } catch { /* */ }
     }
 
-    const agent: ConnectedAgent = { ws, device_id, isAlive: true }
+    const agent: ConnectedAgent = { ws, device_id, isAlive: true, host: req.headers.host || undefined }
     agents.set(device_id, agent)
     console.log(`[ws] agent connected: ${device_id}`)
 
@@ -521,6 +524,15 @@ export function sendOverlay(device_id: string, payload: {
 }): boolean {
   const agent = agents.get(device_id)
   if (!agent || agent.ws.readyState !== WebSocket.OPEN) return false
+  // Les URLs d'images sont construites depuis la requête du navigateur : lancé depuis la
+  // PWA publique, ça donne http://hub.tremors.tech:8020/..., injoignable depuis la TV.
+  // On remet l'origine par laquelle CET agent joint le Hub, pour toute image du Hub.
+  if (payload.image && agent.host) {
+    try {
+      const u = new URL(payload.image)
+      if (u.pathname.startsWith('/api/')) payload = { ...payload, image: `http://${agent.host}${u.pathname}${u.search}` }
+    } catch { /* URL relative ou invalide : laissée telle quelle */ }
+  }
   agent.ws.send(JSON.stringify({ type: 'overlay', ...payload }))
   return true
 }

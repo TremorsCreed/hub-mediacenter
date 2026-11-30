@@ -563,7 +563,10 @@ class HubService : Service() {
 
         // Toujours update l'overlay à chaque tick (sinon la barre de progression ne bouge
         // pas et le badge ⏸/▶ ne reflète pas le state).
-        overlay.updatePlayerStatus(isPlaying, isPaused, position, duration, appLabel)
+        // Le bandeau TV affiche un nom lisible : pour une app que packageToAppLabel ne
+        // connaît pas (il renvoie alors le package brut), on prend son nom système.
+        // appLabel, lui, reste inchangé côté Hub : il entre dans la clé de « Reprendre ».
+        overlay.updatePlayerStatus(isPlaying, isPaused, position, duration, displayAppName(pkg, appLabel))
 
         // Barre « lecture en cours » du Hub : envoyée à CHAQUE tick (la position avance).
         webSocket?.send(buildMediaUpdate(state, appLabel, title, position, duration, seekable, pkg, art, volPct, muted, mediaUri, mediaId))
@@ -607,6 +610,15 @@ class HubService : Service() {
                 s == PlaybackState.STATE_PLAYING || s == PlaybackState.STATE_PAUSED || s == PlaybackState.STATE_BUFFERING
             }
         } catch (e: Exception) { Log.w(TAG, "activeMediaController: ${e.message}"); null }
+    }
+
+    private val displayNames = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private fun displayAppName(pkg: String, shortLabel: String): String {
+        if (shortLabel != pkg) return shortLabel
+        return displayNames.getOrPut(pkg) {
+            try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }
+            catch (e: Exception) { pkg }
+        }
     }
 
     private fun packageToAppLabel(pkg: String): String = when {

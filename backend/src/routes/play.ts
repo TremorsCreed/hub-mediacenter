@@ -738,14 +738,26 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
   if (!sendPlayCommand(target_device_id, cmd)) {
     return { status: 503, body: { error: 'failed to send command to device' } }
   }
-  const thumbUrl = buildImageUrl(req, thumb, resolved_app as string)
+  // Reprise 'app' : la miniature de la ligne « Reprendre » est vide ou périmée (rien
+  // ne la pose pour un média lancé hors Hub). On ne la propage pas, et le bandeau TV
+  // prend l'affiche retrouvée par titre (TMDB) et le vrai nom de l'app.
+  const thumbUrl = target_package ? undefined : buildImageUrl(req, thumb, resolved_app as string)
+  let overlayLabel = (resolved_app as string).toUpperCase()
+  let overlayImage = thumbUrl
+  if (target_package) {
+    const { rows: am } = await db.execute({ sql: 'SELECT label FROM app_meta WHERE package = ?', args: [target_package] })
+    overlayLabel = String((am[0] as any)?.label || target_package).toUpperCase()
+    const qs = new URLSearchParams({ title: entry.title, app: target_package })
+    if (media_id) qs.set('media_id', media_id)
+    overlayImage = `${getBackendBaseUrl(req)}/api/artwork?${qs}`
+  }
   // Même raison qu'au point 3 : pas d'identité de catalogue pour une reprise 'app'.
   if (!target_package) lastCatalog.set(target_device_id, { catalog_id: entry.id, title: entry.title, thumb: thumbUrl })
   notifyOverlayPlayer(target_device_id, {
     title: entry.title,
-    message: resolvedIptvType === 'live' ? 'Live en cours' : 'En lecture',
-    app_label: (resolved_app as string).toUpperCase(),
-    image: thumbUrl,
+    message: resolvedIptvType === 'live' ? 'Live en cours' : (target_package && resume_position_ms ? 'Reprise' : 'En lecture'),
+    app_label: overlayLabel,
+    image: overlayImage,
     // Pour IPTV (logos chaînes) ratio carré → fitCenter ; VOD souvent posters → poster
     image_kind: resolved_app === 'iptv' && resolvedIptvType !== 'vod' ? 'logo' : 'poster',
   })

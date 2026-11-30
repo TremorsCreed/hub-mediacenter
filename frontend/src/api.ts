@@ -660,7 +660,7 @@ export interface PlexShowDetail {
 // ── LLM (Admin) ────────────────────────────────────────────────────────────
 // Ids canoniques partages avec le backend (backend/src/llm.ts). Le libelle affiche
 // pour 'openai' est « ChatGPT » cote UI, mais l'id envoye a l'API reste 'openai'.
-export type LlmProvider = 'claude' | 'openai' | 'gemini' | 'ollama'
+export type LlmProvider = 'claude' | 'openai' | 'openrouter' | 'gemini' | 'ollama'
 export interface LlmConfig {
   provider: LlmProvider
   has_key: boolean

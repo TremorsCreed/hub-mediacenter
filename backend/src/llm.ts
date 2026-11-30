@@ -4,9 +4,14 @@ import { db } from './db'
 // le fournisseur actif configuré dans Admin. Helper réutilisable par tout le Hub
 // (premier consommateur : le Companion, extraction de titres depuis des commentaires).
 
-export type LlmProvider = 'claude' | 'openai' | 'gemini' | 'ollama'
+export type LlmProvider = 'claude' | 'openai' | 'openrouter' | 'gemini' | 'ollama'
 
-export const LLM_PROVIDERS: LlmProvider[] = ['claude', 'openai', 'gemini', 'ollama']
+export const LLM_PROVIDERS: LlmProvider[] = ['claude', 'openai', 'openrouter', 'gemini', 'ollama']
+
+// Fournisseurs qui parlent le dialecte OpenAI (/chat/completions). openrouter est
+// une passerelle : meme protocole, mais sa propre cle et son propre catalogue, d'ou
+// une tuile dediee plutot qu'une base_url glissee dans la carte ChatGPT.
+const OPENAI_DIALECT: LlmProvider[] = ['openai', 'openrouter']
 
 export function isLlmProvider(p: string): p is LlmProvider {
   return (LLM_PROVIDERS as string[]).includes(p)
@@ -16,6 +21,7 @@ export function isLlmProvider(p: string): p is LlmProvider {
 // ou d'« Anthropic » alors que l'id canonique en base est openai / claude.
 const PROVIDER_ALIASES: Record<string, LlmProvider> = {
   chatgpt: 'openai',
+  'open-router': 'openrouter',
   gpt: 'openai',
   'open-ai': 'openai',
   anthropic: 'claude',
@@ -34,6 +40,9 @@ export function normalizeProvider(p: string): LlmProvider | null {
 export const DEFAULT_MODELS: Record<LlmProvider, string> = {
   claude: 'claude-haiku-4-5-20251001',
   openai: 'gpt-4o-mini',
+  // Routeur automatique d'OpenRouter vers un modele gratuit disponible : evite de
+  // tomber en 404 quand un modele quitte le catalogue (ce qui arrive souvent).
+  openrouter: 'openrouter/free',
   gemini: 'gemini-2.0-flash',
   ollama: 'llama3.1',
 }
@@ -45,6 +54,7 @@ export const DEFAULT_MODELS: Record<LlmProvider, string> = {
 export const DEFAULT_BASE_URLS: Record<LlmProvider, string> = {
   claude: 'https://api.anthropic.com',
   openai: 'https://api.openai.com/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
   ollama: '',
 }
@@ -141,11 +151,12 @@ export async function callProvider(
     return data?.content?.[0]?.text ?? ''
   }
 
-  if (cfg.provider === 'openai') {
+  if (OPENAI_DIALECT.includes(cfg.provider)) {
     const messages: any[] = []
     if (system) messages.push({ role: 'system', content: system })
     messages.push({ role: 'user', content: prompt })
-    // Compatible OpenAI : OpenRouter, Groq, Together, LM Studio, vLLM, LiteLLM...
+    // Meme requete pour OpenAI et OpenRouter ; base_url permet en plus de viser
+    // Groq, Together, LM Studio, vLLM, LiteLLM...
     const base = withVersionSegment(effectiveBaseUrl(cfg), 'v1')
     const post = (tokensField: 'max_tokens' | 'max_completion_tokens') =>
       fetch(`${base}/chat/completions`, {
@@ -167,10 +178,10 @@ export async function callProvider(
       if (detail.includes('max_completion_tokens')) {
         res = await post('max_completion_tokens')
       } else {
-        throw new Error(`openai 400 (${base}): ${detail}`)
+        throw new Error(`${cfg.provider} 400 (${base}): ${detail}`)
       }
     }
-    if (!res.ok) throw new Error(`openai ${res.status} (${base}): ${await res.text()}`)
+    if (!res.ok) throw new Error(`${cfg.provider} ${res.status} (${base}): ${await res.text()}`)
     const data: any = await res.json()
     return data?.choices?.[0]?.message?.content ?? ''
   }

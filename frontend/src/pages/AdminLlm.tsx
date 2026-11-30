@@ -3,9 +3,19 @@ import { api, LlmConfig, LlmProvider, LlmTestResult } from '../api'
 import { Brain, Plug, Zap, Trash2, Loader2, CheckCircle2, AlertCircle, Star } from 'lucide-react'
 
 // Métadonnées d'affichage par fournisseur. base_url surtout utile à Ollama (auto-hébergé).
-const PROVIDERS: { id: LlmProvider; label: string; accent: string; modelHint: string; cloud: boolean; baseUrlHint?: string }[] = [
+const PROVIDERS: { id: LlmProvider; label: string; note?: string; accent: string; modelHint: string; cloud: boolean; baseUrlHint?: string; keyHint?: string }[] = [
   { id: 'claude',  label: 'Claude',  accent: '#d97757', modelHint: 'claude-sonnet-4-5', cloud: true, baseUrlHint: 'https://api.anthropic.com' },
   { id: 'openai',  label: 'ChatGPT', accent: '#10a37f', modelHint: 'gpt-4o-mini', cloud: true, baseUrlHint: 'https://api.openai.com/v1' },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    note: 'passerelle multi-modèles',
+    accent: '#8b5cf6',
+    modelHint: 'openrouter/free',
+    cloud: true,
+    baseUrlHint: 'https://openrouter.ai/api/v1',
+    keyHint: 'sk-or-v1-…',
+  },
   { id: 'gemini',  label: 'Gemini',  accent: '#4285f4', modelHint: 'gemini-2.0-flash', cloud: true, baseUrlHint: 'https://generativelanguage.googleapis.com/v1beta' },
   { id: 'ollama',  label: 'Ollama',  accent: '#a1a1aa', modelHint: 'llama3.1', cloud: false, baseUrlHint: 'http://192.168.1.x:11434' },
 ]
@@ -74,6 +84,7 @@ function ProviderCard({
       <div className="flex items-center gap-2">
         <Brain size={15} style={{ color: meta.accent }} />
         <span className="text-sm font-semibold">{meta.label}</span>
+        {meta.note && <span className="text-[10px] text-zinc-600">{meta.note}</span>}
         {isActive && (
           <span className="flex items-center gap-1 text-[10px] uppercase tracking-wider bg-amber-500 text-black rounded px-1.5 py-0.5 font-medium">
             <Star size={9} fill="currentColor" /> Actif
@@ -94,7 +105,7 @@ function ProviderCard({
             className="w-full bg-zinc-800 border border-zinc-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-500"
             value={draft.api_key}
             onChange={e => setDraft(d => ({ ...d, api_key: e.target.value }))}
-            placeholder={hasKey ? 'clé enregistrée (laisser vide pour garder)' : 'sk-…'}
+            placeholder={hasKey ? 'clé enregistrée (laisser vide pour garder)' : (meta.keyHint ?? 'sk-…')}
           />
         </div>
       )}
@@ -198,12 +209,13 @@ export default function AdminLlm() {
       </p>
 
       <p className="text-xs text-zinc-500 border-l-2 border-zinc-800 pl-3">
-        La <strong className="text-zinc-400">Base URL</strong> permet de viser une passerelle compatible au lieu de l'API
-        officielle : la clé et la facturation sont alors celles de la passerelle, pas celles du fournisseur d'origine.
-        Exemple sur la carte ChatGPT : clé OpenRouter (<code className="text-zinc-400">sk-or-v1-…</code>), base URL{' '}
-        <code className="text-zinc-400">https://openrouter.ai/api/v1</code>, modèle{' '}
-        <code className="text-zinc-400">deepseek/deepseek-chat-v3:free</code>. Même principe pour Groq, Together,
-        LiteLLM ou un serveur local (LM Studio, vLLM).
+        <strong className="text-zinc-400">OpenRouter</strong> est une passerelle : une seule clé
+        (<code className="text-zinc-400">sk-or-v1-…</code>) donne accès au catalogue de tous les éditeurs, dont des
+        modèles gratuits. Le champ Modèle y prend un nom préfixé (<code className="text-zinc-400">google/gemma-4-31b-it:free</code>),
+        et <code className="text-zinc-400">openrouter/free</code> laisse la passerelle choisir un modèle gratuit disponible.
+        Le champ <strong className="text-zinc-400">Base URL</strong> des autres cartes sert au même usage pour une
+        passerelle non listée (Groq, Together, LiteLLM) ou un serveur local (LM Studio, vLLM) : la clé et la
+        facturation sont alors celles de cette passerelle, pas celles du fournisseur d'origine.
       </p>
 
       {err && (

@@ -251,6 +251,9 @@ const PlaySchema = z.object({
   // juste l'app qui jouait (et parfois l'URI du média qu'elle publiait).
   target_package: z.string().nullable().optional().transform(v => v ?? undefined),
   media_uri: z.string().nullable().optional().transform(v => v ?? undefined),
+  // Identifiant du média publié par l'app (ex. Crunchyroll) : l'agent en tire un lien
+  // profond vers l'épisode quand l'app ne publie pas d'URI.
+  media_id: z.string().nullable().optional().transform(v => v ?? undefined),
   // Spotify : ref_id de l'item = URI (spotify:playlist:… / spotify:album:… / spotify:track:…)
   spotify_uri: z.string().nullable().optional().transform(v => v ?? undefined),
   spotify_device_id: z.string().nullable().optional().transform(v => v ?? undefined),  // cible Connect (Echo/Shield…)
@@ -366,7 +369,7 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
     work_id, tmdb_id, imdb_id, year, iptv_season, iptv_episode, preferred_lang } = input
   // Mutables : le fallback historique (catalog_id synthetique introuvable en catalog)
   // peut reconstituer ces champs depuis playback_progress avant la resolution.
-  let { iptv_type, iptv_ext, external_url, external_platform, thumb, target_package, media_uri } = input
+  let { iptv_type, iptv_ext, external_url, external_platform, thumb, target_package, media_uri, media_id } = input
 
   // 0. Spotify : flux à part — contrôle Spotify Connect via Web API, pas le catalogue
   //    ni l'agent WS. Le token « suit le profil actif » : on lit avec le compte du
@@ -466,6 +469,7 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
           } as CatalogEntry
           target_package = String(pr.package)
           media_uri = pr.media_uri ? String(pr.media_uri) : media_uri
+          media_id = pr.media_id ? String(pr.media_id) : media_id
         }
         if (entry && pr.thumb && !thumb) thumb = String(pr.thumb)
       }
@@ -704,8 +708,11 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
 
   // Position de départ (transfert/reprise) : seulement pour les flux seekable (pas le
   // live, et les deep links externes reprennent via leur propre compte → ignoré).
-  // ('app' est exclu comme 'external' : on ne fait que rouvrir, l'app reprend seule.)
-  const startMs = (resume_position_ms != null && finalApp !== 'external' && finalApp !== 'app' && resolvedIptvType !== 'live')
+  // Une reprise 'app' n'a de position que si on vise un média précis (URI ou media_id) :
+  // l'agent ouvre l'épisode puis y saute. Sans ça on ne fait que rouvrir l'app, et
+  // sauter dans ce qu'elle affiche au hasard serait pire que rien.
+  const appTargetsMedia = finalApp === 'app' && !!(media_uri || media_id)
+  const startMs = (resume_position_ms != null && finalApp !== 'external' && (finalApp !== 'app' || appTargetsMedia) && resolvedIptvType !== 'live')
     ? Math.max(0, Math.round(resume_position_ms)) : 0
 
   const cmd: WsPlayCommand = {
@@ -722,6 +729,7 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
     external_platform: external_platform ?? undefined,
     package: target_package ?? undefined,
     media_uri: media_uri ?? undefined,
+    media_id: media_id ?? undefined,
     player: iptvPlayer,
     resume_ms: startMs > 0 ? startMs : undefined,
     requester: requester as RequesterType

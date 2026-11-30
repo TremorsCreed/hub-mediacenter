@@ -86,6 +86,7 @@ export interface WsPlayCommand extends WsMessage {
   external_platform?: string  // "netflix" | "disney+" | "primevideo" | "appletvplus" | "web"
   package?: string            // app à rouvrir (reprise d'une session repérée hors Hub)
   media_uri?: string          // URI du média publiée par l'app, si elle en expose une
+  media_id?: string           // identifiant du média publié par l'app (lien profond reconstruit par l'agent)
   player?: string             // lecteur IPTV préféré : 'auto' | 'justplayer' | 'mxplayer' | 'vlc' | 'tivimate'
   resume_ms?: number          // position de départ (ms) — transfert « continuer sur… » / reprise
   requester: RequesterType

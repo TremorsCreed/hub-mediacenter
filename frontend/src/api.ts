@@ -365,6 +365,7 @@ export interface PlayIntent {
   // quand elle est connue (sinon l'app reprend d'elle-même, sans garantie).
   target_package?: string
   media_uri?: string
+  media_id?: string
   spotify_uri?: string
   spotify_device_id?: string
   title?: string

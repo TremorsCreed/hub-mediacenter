@@ -331,7 +331,7 @@ class HubService : Service() {
         am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
-    private fun stopOtherMediaSessions() {
+    private fun stopOtherMediaSessions(except: String? = null) {
         try {
             val mgr = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val component = ComponentName(this, HubNotificationListener::class.java)
@@ -339,6 +339,9 @@ class HubService : Service() {
             val myPkg = packageName
             for (ctrl in sessions) {
                 if (ctrl.packageName == myPkg) continue
+                // L'app qu'on s'apprête à reprendre : la stopper fermerait son lecteur
+                // et, chez Crunchyroll, la renverrait sur le choix du profil.
+                if (except != null && ctrl.packageName == except) continue
                 val state = ctrl.playbackState?.state
                 val isActive = state == PlaybackState.STATE_PLAYING
                     || state == PlaybackState.STATE_BUFFERING
@@ -367,7 +370,7 @@ class HubService : Service() {
         updateNotification("Playing: ${cmd.title}")
         // Libère le focus media avant de lancer la nouvelle app — contourne le blocage
         // Android 12+ qui empêche le bring-to-foreground depuis un service en background.
-        stopOtherMediaSessions()
+        stopOtherMediaSessions(except = cmd.targetPackage)
 
         val launcher = buildLaunchers().firstOrNull { it.canHandle(cmd) }
         if (launcher == null) {
@@ -387,6 +390,14 @@ class HubService : Service() {
                 // Reprise : Just Player seek à la position mais reste EN PAUSE (API_POSITION
                 // ne déclenche pas playWhenReady, et aucun extra ne force le play). On relance
                 // donc la lecture une fois la session prête (2 tentatives pour la fiabilité).
+                // Reprise 'app' (lien profond vers l'épisode) : l'app démarre au début ou
+                // à sa propre position, pas forcément celle du Hub. On saute donc à la
+                // position mémorisée une fois la session de CE package apparue, en
+                // retentant tant que le lecteur n'a pas pris la main (démarrage à froid).
+                if (cmd.resumeMs > 0 && !cmd.targetPackage.isNullOrEmpty()
+                    && dev.tremors.hubagent.launchers.AppLauncher.targetsMedia(cmd)) {
+                    seekWhenReady(cmd.targetPackage, cmd.resumeMs, attempt = 0)
+                }
                 if (cmd.resumeMs > 0) {
                     cmdHandler.postDelayed({ try { activeMediaController()?.transportControls?.play() } catch (_: Exception) {} }, 2500L)
                     cmdHandler.postDelayed({
@@ -553,6 +564,26 @@ class HubService : Service() {
     }
 
     // MediaController de la session active (pour seek/play/pause ciblés).
+    private fun seekWhenReady(pkg: String, positionMs: Long, attempt: Int) {
+        if (attempt >= 8) { Log.w(TAG, "seekWhenReady: no session for $pkg"); return }
+        cmdHandler.postDelayed({
+            try {
+                val mgr = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+                val ctrl = mgr.getActiveSessions(ComponentName(this, HubNotificationListener::class.java))
+                    .firstOrNull { it.packageName == pkg }
+                val st = ctrl?.playbackState
+                val ready = st != null && (st.state == PlaybackState.STATE_PLAYING || st.state == PlaybackState.STATE_PAUSED)
+                    && (ctrl.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L) > 0L
+                if (!ready) { seekWhenReady(pkg, positionMs, attempt + 1); return@postDelayed }
+                // Déjà au bon endroit (l'app a repris d'elle-même) : on ne touche à rien.
+                if (kotlin.math.abs(st!!.position - positionMs) > 15_000L) {
+                    Log.i(TAG, "seekWhenReady: $pkg ${st.position} -> $positionMs")
+                    ctrl!!.transportControls.seekTo(positionMs)
+                }
+            } catch (e: Exception) { Log.w(TAG, "seekWhenReady: ${e.message}") }
+        }, if (attempt == 0) 3000L else 1500L)
+    }
+
     private fun activeMediaController(): android.media.session.MediaController? {
         return try {
             val mgr = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return null

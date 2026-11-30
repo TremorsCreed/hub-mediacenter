@@ -80,6 +80,14 @@ const PKG_LABEL: Record<string, string> = {
   'com.zattoo.player': 'Zattoo',
   'ar.tvplayer.tv': 'TiviMate',
 }
+// Apps dont l'agent sait ouvrir un épisode précis à partir du media_id qu'elles
+// publient (lien profond vérifié). Pour elles, « Reprendre » est une vraie reprise :
+// le bon épisode, puis saut à la position. Garder en phase avec AppLauncher.DEEP_LINKS.
+const DEEP_LINK_PKGS = new Set(['com.crunchyroll.crunchyroid'])
+function targetsMedia(it: ProgressItem): boolean {
+  return !!it.media_uri || (!!it.media_id && !!it.package && DEEP_LINK_PKGS.has(it.package))
+}
+
 function appLabel(pkg?: string): string {
   if (!pkg) return "l'app"
   if (PKG_LABEL[pkg]) return PKG_LABEL[pkg]
@@ -245,9 +253,10 @@ export default function UserDashboard() {
         iptv_type: (it.iptv_type as 'live' | 'vod' | 'series' | undefined) || undefined,
         iptv_ext: it.iptv_ext || undefined,
         target_package: viaApp ? it.package : undefined,
-        // Relancer « depuis le début » n'a pas de sens sans contrôle du lecteur : on
-        // laisse l'app décider, donc on ne lui passe pas d'URI dans ce cas.
-        media_uri: viaApp && !fromStart ? it.media_uri : undefined,
+        // URI ou media_id : l'agent ouvre l'épisode lui-même puis saute à la position
+        // (ou reste à 0 pour « depuis le début »).
+        media_uri: viaApp ? it.media_uri : undefined,
+        media_id: viaApp ? it.media_id : undefined,
         title: it.title, thumb: it.thumb,
         // fromStart : relance à 0 (« depuis le début ») ; sinon reprend à la position.
         resume: fromStart ? false : true,
@@ -257,7 +266,7 @@ export default function UserDashboard() {
       })
       // Hors Hub, on ne garantit que la réouverture : le dire plutôt que de laisser
       // croire à une reprise à la seconde près.
-      if (viaApp) flash(`▶ ${appLabel(it.package)} ouvert${it.media_uri ? ` sur ${r.title}` : ''}`, true)
+      if (viaApp && !targetsMedia(it)) flash(`▶ ${appLabel(it.package)} ouvert`, true)
       else flash(fromStart ? `▶ ${r.title}` : `⟲ ${r.title}`, true)
     } catch (e: any) { flash(`Échec : ${e.message}`, false) } finally { setLaunching(null) }
   }
@@ -497,11 +506,11 @@ export default function UserDashboard() {
                   {/* Boutons explicites : reprendre à la position / relancer depuis le début */}
                   <div className="flex gap-1.5 mt-1.5">
                     <button onClick={() => resumePlay(it)} disabled={busy || noResume}
-                      title={viaApp && !it.media_uri ? `Rouvre ${appLabel(it.package)} : l'app reprend là où elle en était` : undefined}
+                      title={viaApp && !targetsMedia(it) ? `Rouvre ${appLabel(it.package)} : l'app reprend là où elle en était` : undefined}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 disabled:opacity-40">
-                      <Play size={13} fill="currentColor" /> {viaApp && !it.media_uri ? `Ouvrir ${appLabel(it.package)}` : 'Reprendre'}
+                      <Play size={13} fill="currentColor" /> {viaApp && !targetsMedia(it) ? `Ouvrir ${appLabel(it.package)}` : 'Reprendre'}
                     </button>
-                    <button onClick={() => resumePlay(it, true)} disabled={busy || viaApp} title="Relancer depuis le début"
+                    <button onClick={() => resumePlay(it, true)} disabled={busy || (viaApp && !targetsMedia(it))} title="Relancer depuis le début"
                       className="inline-flex items-center justify-center px-2 py-1.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs hover:border-zinc-500 disabled:opacity-40">
                       <RotateCcw size={13} />
                     </button>

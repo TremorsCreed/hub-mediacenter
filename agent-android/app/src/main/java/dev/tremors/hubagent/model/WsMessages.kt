@@ -35,6 +35,9 @@ data class PlayCommand(
     // d'où AppLauncher en dernier recours.
     val targetPackage: String?,
     val mediaUri: String?,
+    // Identifiant du média tel que l'app le publie (ex. Crunchyroll : GE00340370FRFR).
+    // Sert à reconstruire un lien profond quand l'app ne publie pas d'URI.
+    val mediaId: String? = null,
     val player: String? = null,      // lecteur IPTV préféré : auto/mxplayer/vlc/tivimate
     val resumeMs: Long = 0,          // position de départ (transfert « continuer sur… »/reprise)
     val requester: String
@@ -55,6 +58,7 @@ data class PlayCommand(
             externalPlatform = json.optString("external_platform").ifEmpty { null },
             targetPackage = json.optString("package").ifEmpty { null },
             mediaUri = json.optString("media_uri").ifEmpty { null },
+            mediaId = json.optString("media_id").ifEmpty { null },
             player = json.optString("player").ifEmpty { null } ?: config?.iptvPlayer?.ifEmpty { null },
             resumeMs = json.optLong("resume_ms", 0),
             requester = json.optString("requester", "unknown")

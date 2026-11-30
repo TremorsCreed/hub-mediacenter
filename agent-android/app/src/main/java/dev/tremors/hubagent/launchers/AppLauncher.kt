@@ -13,7 +13,8 @@ import dev.tremors.hubagent.model.PlayCommand
  * et parfois l'URI du média publiée par l'app.
  *
  * Deux niveaux, du meilleur au moins bon :
- * 1. ACTION_VIEW sur l'URI du média, restreint au package : reprend LE média.
+ * 1. ACTION_VIEW sur l'URI du média (publiée par l'app, ou reconstruite depuis son
+ *    media_id pour les apps connues), restreint au package : reprend LE média.
  * 2. Intent de lancement du package : rouvre l'app, qui reprend en général d'elle-même
  *    sur son propre « continuer à regarder », mais sans garantie et jamais à la seconde.
  *
@@ -24,6 +25,18 @@ class AppLauncher : BaseLauncher {
 
     companion object {
         private const val TAG = "AppLauncher"
+
+        // Liens profonds connus, construits depuis le media_id publié par l'app.
+        // Vérifiés sur le Shield : Crunchyroll ouvre directement le lecteur, même à
+        // froid, sans passer par l'écran « Qui regarde ? ».
+        private val DEEP_LINKS = mapOf(
+            "com.crunchyroll.crunchyroid" to "crunchyroll://episode/{id}",
+        )
+
+        /** Vrai quand la commande vise un média précis (pas une simple réouverture). */
+        fun targetsMedia(cmd: PlayCommand): Boolean =
+            !cmd.mediaUri.isNullOrEmpty() ||
+                (!cmd.mediaId.isNullOrEmpty() && DEEP_LINKS.containsKey(cmd.targetPackage))
     }
 
     override fun canHandle(cmd: PlayCommand) = !cmd.targetPackage.isNullOrEmpty()
@@ -41,6 +54,7 @@ class AppLauncher : BaseLauncher {
         // Beaucoup d'apps exposent une URI interne non résoluble ; en cas d'échec on
         // retombe sans bruit sur la simple réouverture plutôt que de ne rien faire.
         val uri = cmd.mediaUri
+            ?: cmd.mediaId?.let { id -> DEEP_LINKS[pkg]?.replace("{id}", Uri.encode(id)) }
         if (!uri.isNullOrEmpty()) {
             try {
                 val view = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {

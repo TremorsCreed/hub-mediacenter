@@ -27,11 +27,23 @@ function Get-Secret([string]$key) {
   return ($line.Line -replace "^$key=", '').Trim()
 }
 
+# Secret dont l'absence n'est pas une erreur : la fonctionnalite associee se degrade
+# proprement cote backend. On envoie quand meme la variable (vide) pour que le compte
+# de variables du stack reste stable.
+function Get-OptionalSecret([string]$key) {
+  $line = Select-String -Path $SecretsPath -Pattern "^$key=" | Select-Object -First 1
+  if (-not $line) { return '' }
+  return ($line.Line -replace "^$key=", '').Trim()
+}
+
 Write-Host '== Lecture des secrets ==' -ForegroundColor Cyan
 $pgPass       = Get-Secret 'PG_HUB_PASS'
 $traktId      = Get-Secret 'TRAKT_CLIENT_ID'
 $traktSecret  = Get-Secret 'TRAKT_CLIENT_SECRET'
 $portainerPwd = Get-Secret 'PORTAINER_ADMIN_PASS'
+# Jaquettes de repli (/api/artwork). Range sous TMDB_API_TOKEN dans .secrets.txt ;
+# le backend lit TMDB_API_KEY. Absente, le Hub sert une vignette generee.
+$tmdbKey      = Get-OptionalSecret 'TMDB_API_TOKEN'
 
 # Env COMPLET du stack — ne JAMAIS en omettre une (sinon wipe → crash-loop)
 $env4 = @(
@@ -39,6 +51,7 @@ $env4 = @(
   @{ name = 'MARQUESAS_URL';       value = 'http://192.168.1.223:8090' }
   @{ name = 'TRAKT_CLIENT_ID';     value = $traktId }
   @{ name = 'TRAKT_CLIENT_SECRET'; value = $traktSecret }
+  @{ name = 'TMDB_API_KEY';        value = $tmdbKey }
 )
 
 Write-Host '== Auth Portainer ==' -ForegroundColor Cyan
@@ -57,7 +70,7 @@ Write-Host '  redeploy déclenché' -ForegroundColor Green
 Write-Host '== Vérif 1/3 : env du stack persisté ==' -ForegroundColor Cyan
 $stack = Invoke-RestMethod @skipCert -Uri "$Portainer/api/stacks/$StackId" -Headers $headers
 $names = $stack.Env.name
-if ($names.Count -lt 4) { Write-Host "  ✗ ENV INCOMPLET ($($names.Count)/4): $names" -ForegroundColor Red; exit 1 }
+if ($names.Count -lt $env4.Count) { Write-Host "  ✗ ENV INCOMPLET ($($names.Count)/$($env4.Count)): $names" -ForegroundColor Red; exit 1 }
 Write-Host "  ✓ $($names.Count) vars: $($names -join ', ')" -ForegroundColor Green
 
 Start-Sleep -Seconds 5

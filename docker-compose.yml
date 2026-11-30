@@ -19,7 +19,7 @@ services:
       - TRAKT_CLIENT_SECRET=${TRAKT_CLIENT_SECRET:-}
       # TMDB_API_KEY : jaquettes de repli retrouvees par titre (/api/artwork). Sans
       # elle, le Hub se rabat sur une vignette generee, sans rien casser.
-      - TMDB_API_KEY=${TMDB_API_KEY:-${TMDB_API_TOKEN:-}}
+      - TMDB_API_KEY=${TMDB_API_KEY:-}
     volumes:
       - hub_data:/data
       - hub_adb:/root/.android      # clé adb du backend (persistée → 1 autorisation/device)

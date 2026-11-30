@@ -345,6 +345,17 @@ async function persistProgress(deviceId: string, m: MediaState): Promise<void> {
               package = COALESCE(excluded.package, playback_progress.package),
               media_uri = COALESCE(excluded.media_uri, playback_progress.media_uri),
               media_id = COALESCE(excluded.media_id, playback_progress.media_id),
+              -- Changement de media_id sous la même clé (app|série) = l'app est passée à
+              -- un autre épisode. Si le précédent était presque fini (seuil large : la
+              -- dernière sauvegarde throttlée tombe souvent avant le générique), c'est
+              -- l'épisode suivant. Sinon (saut manuel ailleurs) on retire le marqueur.
+              next_up = CASE
+                WHEN excluded.media_id IS NOT NULL AND playback_progress.media_id IS NOT NULL
+                     AND excluded.media_id <> playback_progress.media_id
+                THEN CASE WHEN playback_progress.duration > 0
+                               AND playback_progress.position >= playback_progress.duration * 0.85
+                          THEN 1 ELSE 0 END
+                ELSE playback_progress.next_up END,
               updated_at = excluded.updated_at`,
       args: [mediaKey, catalogId, app, title, thumb,
              m.package ?? null, m.media_uri ?? null, m.media_id ?? null,

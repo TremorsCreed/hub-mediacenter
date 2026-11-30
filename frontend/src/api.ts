@@ -67,6 +67,9 @@ export interface ProgressItem {
   package?: string
   media_uri?: string
   media_id?: string
+  // 1 quand l'app a enchaîné sur l'épisode suivant de la série : la ligne est à ~0 %
+  // mais doit rester visible, présentée comme « Épisode suivant ».
+  next_up?: number
   position: number
   duration: number
   percent: number

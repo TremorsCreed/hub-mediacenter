@@ -159,7 +159,7 @@ router.get('/progress', async (req, res) => {
   // APRÈS enrichissement.
   const { rows } = await db.execute(`
     SELECT media_key, catalog_id, app, title, thumb, plex_id, iptv_stream_id, iptv_type, iptv_ext,
-           package, media_uri, media_id, position, duration, updated_at
+           package, media_uri, media_id, next_up, position, duration, updated_at
     FROM playback_progress
     WHERE seekable = 1 AND iptv_type IS DISTINCT FROM 'live'
     ORDER BY updated_at DESC
@@ -172,7 +172,8 @@ router.get('/progress', async (req, res) => {
   })
   const inWindow = enriched.filter(r => {
     if (!(r.duration > 0)) return false
-    const low = all ? r.position > 30000 : r.position > r.duration * 0.02
+    // Épisode suivant enchaîné par l'app : à peine entamé par définition, on le garde.
+    const low = Number(r.next_up) === 1 || (all ? r.position > 30000 : r.position > r.duration * 0.02)
     const high = r.position < r.duration * (all ? 0.98 : 0.95)
     return low && high
   }).slice(0, limit)

@@ -89,6 +89,11 @@ function targetsMedia(it: ProgressItem): boolean {
   return !!it.media_uri || (!!it.media_id && !!it.package && DEEP_LINK_PKGS.has(it.package))
 }
 
+// Épisode suivant enchaîné par l'app et pas encore vraiment commencé.
+function isNextUp(it: ProgressItem): boolean {
+  return Number(it.next_up) === 1 && it.position < it.duration * 0.02
+}
+
 function appLabel(pkg?: string): string {
   if (!pkg) return "l'app"
   if (PKG_LABEL[pkg]) return PKG_LABEL[pkg]
@@ -362,8 +367,8 @@ export default function UserDashboard() {
   const hero = heroResume
     ? {
         art: { thumb: heroResume.thumb, app: heroResume.app, title: heroResume.title, kind: heroResume.iptv_type, mediaId: heroResume.media_id, mediaUri: heroResume.media_uri } as ArtworkRef,
-        kicker: 'Reprendre la lecture', title: heroResume.title ?? 'Lecture', percent: heroResume.percent,
-        remain: heroResume.duration - heroResume.position, cta: 'Reprendre', action: () => resumePlay(heroResume),
+        kicker: isNextUp(heroResume) ? 'Épisode suivant' : 'Reprendre la lecture', title: heroResume.title ?? 'Lecture', percent: heroResume.percent,
+        remain: heroResume.duration - heroResume.position, cta: isNextUp(heroResume) ? 'Regarder' : 'Reprendre', action: () => resumePlay(heroResume),
       }
     : heroOnDeck
       ? {
@@ -502,7 +507,7 @@ export default function UserDashboard() {
                       {busy && <div className="absolute inset-0 bg-black/70 flex items-center justify-center"><Loader2 size={20} className="animate-spin text-amber-400" /></div>}
                     </div>
                     <div className="text-sm mt-1.5 truncate">{it.title}</div>
-                    <div className="text-[11px] text-zinc-500">{fmt(it.duration - it.position)} restantes</div>
+                    <div className="text-[11px] text-zinc-500">{isNextUp(it) ? 'Épisode suivant' : `${fmt(it.duration - it.position)} restantes`}</div>
                   </button>
                   {/* Boutons explicites : reprendre à la position / relancer depuis le début */}
                   <div className="flex gap-1.5 mt-1.5">

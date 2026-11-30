@@ -545,7 +545,10 @@ export async function initDb() {
   // colonnes plex_id/iptv_*/external_url ne sont remplies que par /play. Le package
   // vient de la MediaSession (toujours connu), media_uri/media_id seulement quand
   // l'app les expose — c'est ce qui sépare « rouvrir l'app » de « reprendre CE média ».
-  for (const c of ['package TEXT', 'media_uri TEXT', 'media_id TEXT']) {
+  // next_up : l'app a enchaîné sur l'épisode suivant (media_id qui change alors que le
+  // précédent était presque fini). La ligne reste visible dans « Reprendre » même à 0 %,
+  // sinon une série dont on vient de finir un épisode disparaît de l'accueil.
+  for (const c of ['package TEXT', 'media_uri TEXT', 'media_id TEXT', 'next_up INTEGER DEFAULT 0']) {
     try { await db.execute(`ALTER TABLE playback_progress ADD COLUMN IF NOT EXISTS ${c}`) } catch {}
   }
 

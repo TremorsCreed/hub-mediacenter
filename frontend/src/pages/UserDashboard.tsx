@@ -43,13 +43,18 @@ function normalizeRails(prefs: DashboardPrefs | null | undefined): { id: RailId;
   const valid = new Set<string>(Object.keys(RAIL_META))
   const stored = (prefs?.rails ?? []).filter(r => valid.has(r.id)) as { id: RailId; on: boolean }[]
   const seen = new Set(stored.map(r => r.id))
-  // Rangée ajoutée depuis (ex. « Applications ») : insérée à sa place par défaut plutôt
-  // qu'en bout de page, sinon les profils qui ont déjà des prefs ne la verraient pas.
-  DEFAULT_RAILS.forEach((d, i) => { if (!seen.has(d.id)) stored.splice(Math.min(i, stored.length), 0, d) })
   const out = stored.length ? stored : [...DEFAULT_RAILS]
   // « Reprendre » (lecture en cours) est prioritaire : toujours en tête de l'Accueil.
   const ri = out.findIndex(r => r.id === 'resume')
   if (ri > 0) { const [r] = out.splice(ri, 1); out.unshift(r) }
+  // Rangée ajoutée depuis (ex. « Applications ») : placée juste après celle qui la
+  // précède dans l'ordre par défaut, pas en bout de page, sinon les profils qui ont
+  // déjà réordonné leurs rangées ne la trouveraient pas.
+  if (stored.length) DEFAULT_RAILS.forEach((d, i) => {
+    if (seen.has(d.id)) return
+    const prevIdx = i > 0 ? out.findIndex(r => r.id === DEFAULT_RAILS[i - 1].id) : -1
+    out.splice(prevIdx + 1, 0, d)
+  })
   return out
 }
 

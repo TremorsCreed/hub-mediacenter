@@ -46,6 +46,32 @@ export function appName(meta: Map<string, AppMeta>, app?: string | null, pkg?: s
   return raw
 }
 
+// Apps installées sur un device, les plus utilisées récemment d'abord.
+export function useDeviceApps(deviceId?: string | null): { apps: AppMeta[]; loading: boolean } {
+  const [apps, setApps] = useState<AppMeta[]>([])
+  const [loading, setLoading] = useState(false)
+  useEffect(() => {
+    if (!deviceId) { setApps([]); return }
+    let on = true
+    setLoading(true)
+    fetch(`/api/apps?device_id=${encodeURIComponent(deviceId)}`)
+      .then(r => (r.ok ? r.json() : []))
+      .then((list: AppMeta[]) => { if (on) setApps(list) })
+      .catch(() => { if (on) setApps([]) })
+      .finally(() => { if (on) setLoading(false) })
+    return () => { on = false }
+  }, [deviceId])
+  return { apps, loading }
+}
+
+export async function launchApp(pkg: string, deviceId: string): Promise<{ ok: boolean; label?: string; error?: string }> {
+  const r = await fetch(`/api/apps/${encodeURIComponent(pkg)}/launch`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_id: deviceId }),
+  })
+  const j = await r.json().catch(() => ({}))
+  return r.ok ? { ok: true, label: j.label } : { ok: false, error: j.error || `HTTP ${r.status}` }
+}
+
 export function appIconUrl(meta: Map<string, AppMeta>, pkg?: string | null, variant: 'icon' | 'banner' = 'icon'): string | null {
   const a = pkg ? meta.get(pkg) : undefined
   if (!a || !a.has_icon) return null

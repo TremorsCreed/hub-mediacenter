@@ -4,7 +4,7 @@ import { api, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, Tr
 import CompanionFicheCard from '../components/CompanionFicheCard'
 import Artwork from '../components/Artwork'
 import { ArtworkRef, ownArtworkUrl, useDominantColor, rgba } from '../lib/artwork'
-import { useAppMeta, appName, AppLogo, AppMeta, appIconUrl } from '../lib/apps'
+import { useAppMeta, appName, AppLogo, AppMeta, appIconUrl, useDeviceApps, launchApp } from '../lib/apps'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { useUser, initials } from '../UserContext'
 import { useFavorites } from '../FavoritesContext'
@@ -12,21 +12,22 @@ import { useCurrent } from '../CurrentContext'
 import Toast from '../components/Toast'
 import {
   Heart, Play, Loader2, Tv, Film, Gamepad2, MonitorPlay, Radio, Compass, ListMusic,
-  RotateCcw, Settings2, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, X, Youtube, Bookmark, TrendingUp, Dices,
+  RotateCcw, Settings2, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, X, Youtube, Bookmark, TrendingUp, Dices, LayoutGrid,
 } from 'lucide-react'
 
 // ── Rangées disponibles + ordre par défaut ───────────────────────────────────
-type RailId = 'current' | 'resume' | 'favorites' | 'default_playlist' | 'ondeck' | 'quick'
+type RailId = 'current' | 'resume' | 'apps' | 'favorites' | 'default_playlist' | 'ondeck' | 'quick'
 const RAIL_META: Record<RailId, { label: string }> = {
   current: { label: 'En cours' },
   resume: { label: 'Reprendre' },
+  apps: { label: 'Applications' },
   favorites: { label: 'Mes favoris' },
   default_playlist: { label: 'Playlist par défaut' },
   ondeck: { label: 'À suivre sur Plex' },
   quick: { label: 'Accès rapide' },
 }
 const DEFAULT_RAILS: { id: RailId; on: boolean }[] = [
-  { id: 'current', on: true }, { id: 'resume', on: true }, { id: 'favorites', on: true }, { id: 'default_playlist', on: true }, { id: 'ondeck', on: true }, { id: 'quick', on: true },
+  { id: 'current', on: true }, { id: 'resume', on: true }, { id: 'apps', on: true }, { id: 'favorites', on: true }, { id: 'default_playlist', on: true }, { id: 'ondeck', on: true }, { id: 'quick', on: true },
 ]
 
 const KIND_LABEL: Record<string, string> = { series: 'Série', show: 'Série', playlist: 'Playlist', movie: 'Film', vod: 'Film' }
@@ -42,7 +43,9 @@ function normalizeRails(prefs: DashboardPrefs | null | undefined): { id: RailId;
   const valid = new Set<string>(Object.keys(RAIL_META))
   const stored = (prefs?.rails ?? []).filter(r => valid.has(r.id)) as { id: RailId; on: boolean }[]
   const seen = new Set(stored.map(r => r.id))
-  for (const d of DEFAULT_RAILS) if (!seen.has(d.id)) stored.push(d)
+  // Rangée ajoutée depuis (ex. « Applications ») : insérée à sa place par défaut plutôt
+  // qu'en bout de page, sinon les profils qui ont déjà des prefs ne la verraient pas.
+  DEFAULT_RAILS.forEach((d, i) => { if (!seen.has(d.id)) stored.splice(Math.min(i, stored.length), 0, d) })
   const out = stored.length ? stored : [...DEFAULT_RAILS]
   // « Reprendre » (lecture en cours) est prioritaire : toujours en tête de l'Accueil.
   const ri = out.findIndex(r => r.id === 'resume')
@@ -155,6 +158,7 @@ export default function UserDashboard() {
   const navigate = useNavigate()
   const [devices, setDevices] = useState<Device[]>([])
   const { deviceId, setDeviceId, reconcile } = usePersistentDevice()
+  const { apps: deviceApps, loading: appsLoading } = useDeviceApps(deviceId)
   const [resume, setResume] = useState<ProgressItem[]>([])
   const [resumeLoading, setResumeLoading] = useState(true)
   const [onDeck, setOnDeck] = useState<PlexOnDeckItem[]>([])
@@ -652,6 +656,43 @@ export default function UserDashboard() {
                     </div>
                     <div className="text-sm mt-1.5 truncate">{it.grandparentTitle ?? it.title}</div>
                     <div className="text-[11px] text-zinc-500">{it.parentIndex != null && it.index != null ? `S${it.parentIndex}E${it.index} · ` : ''}{it.title}</div>
+                  </button>
+                )
+              })}
+            </Rail>
+          )
+        }
+        if (id === 'apps') {
+          if (appsLoading && !deviceApps.length) return <Rail key={id} icon={LayoutGrid} title={RAIL_META.apps.label}><RailLoading wide /></Rail>
+          if (!deviceApps.length) return null
+          return (
+            <Rail key={id} icon={LayoutGrid} title={RAIL_META.apps.label} count={deviceApps.length}>
+              {deviceApps.map(a => {
+                const busy = launching === `app:${a.package}`
+                const banner = a.has_banner ? appIconUrl(appMeta, a.package, 'banner') ?? `/api/apps/${encodeURIComponent(a.package)}/icon?variant=banner&v=${a.v}` : null
+                const icon = `/api/apps/${encodeURIComponent(a.package)}/icon?v=${a.v}`
+                return (
+                  <button key={a.package} title={a.label} disabled={busy}
+                    onClick={async () => {
+                      if (!deviceId) { flash('Choisis un device', false); return }
+                      setLaunching(`app:${a.package}`)
+                      try {
+                        const r = await launchApp(a.package, deviceId)
+                        flash(r.ok ? `▶ ${a.label} ouvert` : `Échec : ${r.error}`, r.ok)
+                      } finally { setLaunching(null) }
+                    }}
+                    className="hover-pop group relative w-44 shrink-0 snap-start text-left">
+                    <div className="relative w-full aspect-video rounded-lg overflow-hidden border border-zinc-800 bg-zinc-900 group-hover:border-amber-500/60 transition-colors">
+                      {/* Bannière Android TV (16:9, comme l'écran d'accueil) ; à défaut,
+                          l'icône centrée sur un fond neutre. */}
+                      {banner
+                        ? <img src={banner} alt="" loading="lazy" className="w-full h-full object-cover" />
+                        : <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-900">
+                            {a.has_icon && <img src={icon} alt="" loading="lazy" className="w-14 h-14 rounded-[22%] object-contain" />}
+                          </div>}
+                      {busy && <div className="absolute inset-0 bg-black/70 flex items-center justify-center"><Loader2 size={18} className="animate-spin text-amber-400" /></div>}
+                    </div>
+                    <div className="text-xs mt-1.5 truncate text-zinc-300">{a.label}</div>
                   </button>
                 )
               })}

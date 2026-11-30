@@ -560,6 +560,9 @@ export async function initDb() {
     updated_at BIGINT
   )`)
 
+  // Packages lançables installés sur chaque device (JSON), pour la rangée « Applications ».
+  try { await db.execute('ALTER TABLE devices ADD COLUMN IF NOT EXISTS apps TEXT') } catch {}
+
   for (const c of ['package TEXT', 'media_uri TEXT', 'media_id TEXT', 'next_up INTEGER DEFAULT 0']) {
     try { await db.execute(`ALTER TABLE playback_progress ADD COLUMN IF NOT EXISTS ${c}`) } catch {}
   }

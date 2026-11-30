@@ -308,6 +308,9 @@ async function handleAgentMessage(device_id: string, msg: WsMessage) {
         const k = known.get(pkg)
         if (!k || !k.icon || Number(k.version_code) !== ver) need.push(pkg)
       }
+      // Ce qui est installé SUR CE device : la rangée « Applications » n'affiche que ça.
+      const pkgs = list.map(a => String(a.package ?? '')).filter(Boolean)
+      await db.execute({ sql: 'UPDATE devices SET apps = ? WHERE id = ?', args: [JSON.stringify(pkgs), device_id] })
       if (need.length) agents.get(device_id)?.ws.send(JSON.stringify({ type: 'need_app_icons', packages: need }))
       break
     }

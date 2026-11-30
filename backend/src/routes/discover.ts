@@ -39,6 +39,19 @@ function slug(s: string): string {
 }
 
 // Exécute adb (binaire android-tools dans l'image). Renvoie code + sortie fusionnée.
+// Accès aux notifications (requis pour lire les MediaSession). `cmd notification
+// allow_listener` n'existe qu'à partir d'Android 8 : Fire OS 6 (Android 7.1, Fire TV
+// Stick 4K) répond « No shell command implementation » et l'agent reste aveugle.
+// Repli : ajouter le composant à la liste système, sans écraser les autres écouteurs.
+async function grantNotificationListener(serial: string): Promise<void> {
+  const r = await adb(['-s', serial, 'shell', 'cmd', 'notification', 'allow_listener', AGENT_LISTENER])
+  if (r.code === 0 && !/no shell command|unknown/i.test(r.out)) return
+  const cur = (await adb(['-s', serial, 'shell', 'settings', 'get', 'secure', 'enabled_notification_listeners'])).out.trim()
+  if (cur.includes(AGENT_LISTENER)) return
+  const next = !cur || cur === 'null' ? AGENT_LISTENER : `${cur}:${AGENT_LISTENER}`
+  await adb(['-s', serial, 'shell', 'settings', 'put', 'secure', 'enabled_notification_listeners', next])
+}
+
 export function adb(args: string[], timeoutMs = 30000): Promise<{ code: number; out: string }> {
   return new Promise(resolve => {
     execFile('adb', args, { timeout: timeoutMs }, (err: any, stdout, stderr) => {
@@ -287,7 +300,7 @@ router.post('/:ip/deploy', requireAdmin, async (req, res) => {
 
   // Permissions best-effort (n'empêchent pas le succès si elles échouent)
   await adb(['-s', serial, 'shell', 'appops', 'set', AGENT_PKG, 'SYSTEM_ALERT_WINDOW', 'allow'])
-  await adb(['-s', serial, 'shell', 'cmd', 'notification', 'allow_listener', AGENT_LISTENER])
+  await grantNotificationListener(serial)
 
   // Lecteurs du magasin (Just Player, MX Player…) — sideload direct (Fire TV & co).
   const players = (req.body?.players as string[] | undefined)

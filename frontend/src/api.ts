@@ -668,6 +668,16 @@ export interface LlmConfig {
   model?: string | null
   active: boolean
 }
+// Quota renvoye par /llm/:provider/quota. supported=false : ce fournisseur n'expose
+// rien (seul OpenRouter le fait aujourd'hui).
+export interface LlmQuota {
+  supported: boolean
+  error?: string
+  free?: { used: number; limit: number; remaining: number }
+  credits?: { usage: number; limit: number | null; remaining: number | null }
+  is_free_tier?: boolean
+}
+
 export interface LlmTestResult {
   ok: boolean
   latency_ms?: number
@@ -1043,6 +1053,7 @@ export const api = {
         .then(r => (r.providers ?? []).map(p => ({ ...p, active: p.provider === r.active_provider }))),
     save: (provider: LlmProvider, input: LlmUpdateInput) => put<{ ok: boolean }>(`/llm/${provider}`, input),
     test: (provider: LlmProvider) => post<LlmTestResult>(`/llm/${provider}/test`, {}),
+    quota: (provider: LlmProvider) => get<LlmQuota>(`/llm/${provider}/quota`),
     remove: (provider: LlmProvider) => del<{ ok: boolean }>(`/llm/${provider}`),
     setActive: (provider: LlmProvider) => post<{ ok: boolean }>('/llm/active', { provider }),
   },

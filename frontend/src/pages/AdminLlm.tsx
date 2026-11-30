@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
-import { api, LlmConfig, LlmProvider, LlmTestResult } from '../api'
-import { Brain, Plug, Zap, Trash2, Loader2, CheckCircle2, AlertCircle, Star } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { api, LlmConfig, LlmProvider, LlmQuota, LlmTestResult } from '../api'
+import { Brain, Plug, Zap, Trash2, Loader2, CheckCircle2, AlertCircle, Star, Gauge, RefreshCw } from 'lucide-react'
 
 // Métadonnées d'affichage par fournisseur. base_url surtout utile à Ollama (auto-hébergé).
-const PROVIDERS: { id: LlmProvider; label: string; note?: string; accent: string; modelHint: string; cloud: boolean; baseUrlHint?: string; keyHint?: string }[] = [
+const PROVIDERS: { id: LlmProvider; label: string; note?: string; accent: string; modelHint: string; cloud: boolean; baseUrlHint?: string; keyHint?: string; hasQuota?: boolean }[] = [
   { id: 'claude',  label: 'Claude',  accent: '#d97757', modelHint: 'claude-sonnet-4-5', cloud: true, baseUrlHint: 'https://api.anthropic.com' },
   { id: 'openai',  label: 'ChatGPT', accent: '#10a37f', modelHint: 'gpt-4o-mini', cloud: true, baseUrlHint: 'https://api.openai.com/v1' },
   {
@@ -15,6 +15,8 @@ const PROVIDERS: { id: LlmProvider; label: string; note?: string; accent: string
     cloud: true,
     baseUrlHint: 'https://openrouter.ai/api/v1',
     keyHint: 'sk-or-v1-…',
+    // Seul fournisseur a exposer son quota restant (GET /key).
+    hasQuota: true,
   },
   { id: 'gemini',  label: 'Gemini',  accent: '#4285f4', modelHint: 'gemini-2.0-flash', cloud: true, baseUrlHint: 'https://generativelanguage.googleapis.com/v1beta' },
   { id: 'ollama',  label: 'Ollama',  accent: '#a1a1aa', modelHint: 'llama3.1', cloud: false, baseUrlHint: 'http://192.168.1.x:11434' },
@@ -36,6 +38,8 @@ function ProviderCard({
   const [testing, setTesting] = useState(false)
   const [test, setTest] = useState<LlmTestResult | null>(null)
   const [removing, setRemoving] = useState(false)
+  const [quota, setQuota] = useState<LlmQuota | null>(null)
+  const [quotaLoading, setQuotaLoading] = useState(false)
 
   // (Re)synchronise les champs non secrets quand l'état serveur change.
   useEffect(() => {
@@ -46,6 +50,19 @@ function ProviderCard({
   const isActive = config?.active ?? false
   // Ollama n'exige pas de clé : configurable dès qu'une base_url est posée.
   const configured = meta.cloud ? hasKey : !!(config?.base_url || draft.base_url.trim())
+
+  // Quota restant : seulement pour les fournisseurs qui savent le dire, et seulement
+  // si une cle est enregistree (sinon l'appel ne peut rien renvoyer).
+  const canQuota = !!meta.hasQuota && hasKey
+  const loadQuota = useCallback(async () => {
+    if (!canQuota) { setQuota(null); return }
+    setQuotaLoading(true)
+    try { setQuota(await api.llm.quota(meta.id)) }
+    catch { setQuota(null) }
+    finally { setQuotaLoading(false) }
+  }, [canQuota, meta.id])
+
+  useEffect(() => { loadQuota() }, [loadQuota])
 
   const save = async () => {
     setSaving(true); setTest(null)
@@ -59,6 +76,7 @@ function ProviderCard({
       await api.llm.save(meta.id, input)
       setDraft(d => ({ ...d, api_key: '' }))
       onSaved()
+      loadQuota()
     } catch (e: any) {
       setTest({ ok: false, error: e.message || 'Échec' })
     } finally { setSaving(false) }
@@ -66,7 +84,7 @@ function ProviderCard({
 
   const runTest = async () => {
     setTesting(true); setTest(null)
-    try { setTest(await api.llm.test(meta.id)) }
+    try { setTest(await api.llm.test(meta.id)); loadQuota() }
     catch (e: any) { setTest({ ok: false, error: e.message || 'Échec du test' }) }
     finally { setTesting(false) }
   }
@@ -132,6 +150,55 @@ function ProviderCard({
           />
         </div>
       </div>
+
+      {/* Quota restant (OpenRouter) : le compteur des modeles :free se remet a zero
+          chaque jour UTC, d'ou l'infobulle qui le precise. */}
+      {canQuota && (quotaLoading || quota?.free || quota?.error) && (
+        <div className="text-[11px] rounded bg-zinc-950/60 border border-zinc-800 px-2 py-1.5 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-zinc-400">
+            <Gauge size={11} className="shrink-0" />
+            {quotaLoading && !quota ? (
+              <span className="text-zinc-600">lecture du quota…</span>
+            ) : quota?.free ? (
+              <span title="Compteur des modèles :free, remis à zéro chaque jour UTC">
+                <strong className="text-zinc-200">{quota.free.remaining}</strong>
+                <span className="text-zinc-600"> / {quota.free.limit}</span> requêtes gratuites restantes aujourd'hui
+              </span>
+            ) : (
+              <span className="text-zinc-600">
+                quota indisponible{quota?.error && quota.error !== 'not_configured' ? ` (${quota.error})` : ''}
+              </span>
+            )}
+            <button
+              onClick={loadQuota}
+              disabled={quotaLoading}
+              title="Rafraîchir le quota"
+              className="ml-auto text-zinc-600 hover:text-zinc-300 disabled:opacity-40 transition-colors"
+            >
+              <RefreshCw size={10} className={quotaLoading ? 'animate-spin' : ''} />
+            </button>
+          </div>
+
+          {quota?.free && quota.free.limit > 0 && (
+            <div className="h-1 rounded-full bg-zinc-800 overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${Math.min(100, Math.max(0, (quota.free.remaining / quota.free.limit) * 100))}%`,
+                  background:
+                    quota.free.remaining === 0 ? '#ef4444'
+                    : quota.free.remaining / quota.free.limit < 0.2 ? '#f59e0b'
+                    : meta.accent,
+                }}
+              />
+            </div>
+          )}
+
+          {quota?.credits && quota.credits.remaining != null && (
+            <div className="text-zinc-600">crédits restants : {quota.credits.remaining.toFixed(2)}</div>
+          )}
+        </div>
+      )}
 
       {/* Résultat du test : latence + extrait, ou erreur */}
       {test && (

@@ -113,6 +113,53 @@ export async function getActiveProvider(): Promise<LlmProvider | null> {
   return v && isLlmProvider(v) ? v : null
 }
 
+export interface ProviderQuota {
+  // Compteur journalier des modeles :free (remis a zero chaque jour UTC).
+  free?: { used: number; limit: number; remaining: number }
+  // Credits prepayes de la cle. limit/remaining sont null quand la cle n'a pas de plafond.
+  credits?: { usage: number; limit: number | null; remaining: number | null }
+  is_free_tier?: boolean
+}
+
+// Etat de la cle chez OpenRouter (GET /key) : credits consommes et surtout le quota
+// journalier des modeles gratuits (20 req/min et 50 req/jour tant que le compte n'a
+// pas achete 10 credits, 1000/jour ensuite). Les autres fournisseurs n'exposent rien
+// d'equivalent, d'ou le null. Leve en cas d'erreur HTTP, le caller decide.
+export async function fetchProviderQuota(cfg: ProviderConfig): Promise<ProviderQuota | null> {
+  if (cfg.provider !== 'openrouter') return null
+  const base = withVersionSegment(effectiveBaseUrl(cfg), 'v1')
+  const res = await fetch(`${base}/key`, {
+    headers: { Authorization: `Bearer ${cfg.api_key ?? ''}` },
+    signal: AbortSignal.timeout(10000),
+  })
+  if (!res.ok) throw new Error(`openrouter ${res.status}: ${(await res.text()).slice(0, 200)}`)
+  const payload: any = await res.json()
+  const d = payload?.data ?? payload
+  const f = d?.free_model_daily_requests
+
+  // remaining peut manquer (la doc montre un exemple used > limit sans remaining) :
+  // on le recalcule plutot que d'afficher un trou dans l'interface.
+  const free = f && typeof f.limit === 'number'
+    ? {
+        used: Number(f.used ?? 0),
+        limit: Number(f.limit),
+        remaining: typeof f.remaining === 'number'
+          ? Number(f.remaining)
+          : Math.max(0, Number(f.limit) - Number(f.used ?? 0)),
+      }
+    : undefined
+
+  return {
+    free,
+    credits: {
+      usage: Number(d?.usage ?? 0),
+      limit: typeof d?.limit === 'number' ? d.limit : null,
+      remaining: typeof d?.limit_remaining === 'number' ? d.limit_remaining : null,
+    },
+    is_free_tier: !!d?.is_free_tier,
+  }
+}
+
 interface CallOpts { system?: string; maxTokens?: number; timeoutMs?: number }
 
 // Appel bas niveau d'un fournisseur donné avec une config explicite. Lève en cas

@@ -10,6 +10,7 @@ import {
   getProviderConfig,
   getActiveProvider,
   callProvider,
+  fetchProviderQuota,
   type LlmProvider,
   type ProviderConfig,
 } from '../llm'
@@ -102,6 +103,23 @@ router.post('/:provider/test', async (req, res) => {
     res.json({ ok: true, latency_ms: Date.now() - t0, sample: (sample || '').slice(0, 200) })
   } catch (e: any) {
     res.json({ ok: false, latency_ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) })
+  }
+})
+
+// GET /api/llm/:provider/quota : quota restant quand le fournisseur sait le dire
+// (OpenRouter aujourd'hui). Ne leve jamais : l'admin doit s'afficher meme si la
+// passerelle est injoignable.
+router.get('/:provider/quota', async (req, res) => {
+  const provider = normalizeProvider(req.params.provider)
+  if (!provider) return res.status(400).json({ error: 'unknown_provider' })
+  if (provider !== 'openrouter') return res.json({ supported: false })
+  const cfg = await getProviderConfig(provider)
+  if (!isConfigured(cfg)) return res.json({ supported: true, error: 'not_configured' })
+  try {
+    const quota = await fetchProviderQuota(cfg as ProviderConfig)
+    res.json({ supported: true, ...(quota ?? {}) })
+  } catch (e: any) {
+    res.json({ supported: true, error: String(e?.message ?? e).slice(0, 200) })
   }
 })
 

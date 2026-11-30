@@ -64,6 +64,7 @@ const QUICK_TILES: { label: string; to: string; icon: typeof Tv; grad: string }[
   { label: 'Playlists', to: '/playlists', icon: ListMusic, grad: 'from-rose-600/30 to-rose-900/5' },
 ]
 
+const APP_ICON: Record<string, typeof Tv> = { iptv: Radio, plex: Film, launchbox: Gamepad2, catalog: MonitorPlay, companion: Compass }
 // Libellé de la source d'un favori (Plex / IPTV / Jeu …), affiché en badge sur la carte.
 const SOURCE_LABEL: Record<string, string> = { iptv: 'IPTV', plex: 'Plex', launchbox: 'Jeu', catalog: 'Catalogue', companion: 'Fiche' }
 // Nom lisible d'une app repérée via MediaSession. L'agent envoie déjà un label pour
@@ -532,6 +533,7 @@ export default function UserDashboard() {
                 <div className="text-sm text-zinc-600 py-6">Ajoute des chaînes, films ou jeux avec le ♥ dans le catalogue.</div>
               ) : favorites.map(f => {
                 const busy = launching === `${f.app}:${f.ref_id}`
+                const Icon = APP_ICON[f.app] ?? Tv
                 return (
                   <div key={`${f.app}:${f.ref_id}`} className="hover-pop group relative w-32 shrink-0 snap-start">
                     <button onClick={() => launchFav(f)} disabled={busy}
@@ -577,6 +579,7 @@ export default function UserDashboard() {
             <Rail key={id} icon={ListMusic} title={defaultPlaylist.name} count={playlistPlayable.length} headerExtra={surpriseBtn}>
               {playlistPlayable.map(it => {
                 const busy = launching === `pl:${it.id}`
+                const Icon = APP_ICON[it.app] ?? Tv
                 return (
                   <button key={it.id} onClick={() => launchPlaylistItem(it)} disabled={busy}
                     className="hover-pop group relative w-32 shrink-0 snap-start text-left disabled:opacity-50">

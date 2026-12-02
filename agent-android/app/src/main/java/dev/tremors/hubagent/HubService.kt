@@ -37,6 +37,15 @@ class HubService : Service() {
         const val PREF_DEVICE_ID = "device_id"
         const val DEFAULT_HUB_PORT = "8020"
 
+        // Au-delà, une MediaSession en pause est considérée comme abandonnée par
+        // son app et n'est plus comptée comme lecture en cours (voir isLiveSession).
+        private const val PAUSED_TTL_MS = 15 * 60 * 1000L
+
+        // Fenêtre pendant laquelle une carte poussée par le Hub est prioritaire sur
+        // les métadonnées de la MediaSession qui s'ouvre derrière (le Hub a le vrai
+        // titre et l'affiche TMDB, l'app souvent rien).
+        private const val HUB_OVERLAY_GRACE_MS = 15_000L
+
         var statusCallback: ((String) -> Unit)? = null
 
         fun start(ctx: Context) {
@@ -240,6 +249,12 @@ class HubService : Service() {
                     val appLabel = json.optString("app_label").ifEmpty { null }
                     val imageKind = json.optString("image_kind").ifEmpty { "poster" }
                     val streamId = json.optString("stream_id").ifEmpty { null }
+                    // Le Hub connaît mieux que nous le titre et l'affiche du média
+                    // qu'il lance : on note l'instant (et la durée voulue pour ce
+                    // device) pour ne pas écraser sa carte juste après, quand la
+                    // MediaSession de l'app s'ouvre derrière.
+                    lastHubOverlayAtMs = SystemClock.elapsedRealtime()
+                    lastHubOverlayDuration = duration
                     if (json.optBoolean("interactive") && streamId != null) {
                         // Rappel EPG : carte avec bouton « Regarder » focusable. Le clic
                         // synthétise une commande play locale (même pipeline que le hub :
@@ -436,10 +451,54 @@ class HubService : Service() {
     // Netflix, navigation directe dans Plex, etc.). Réutilise la permission Notification
     // access. Tourne sur cmdHandler pour pas bloquer le thread WS.
     @Volatile private var lastReportedSessionState: String? = null
+
+    // Identité de la carte affichée : package de la session qu'elle décrit, et date
+    // du dernier bandeau poussé par le Hub. Sert à détecter qu'une AUTRE app a pris
+    // la lecture sous une carte déjà posée (voir reportActiveSession).
+    @Volatile private var lastSessionPkg: String? = null
+    @Volatile private var lastHubOverlayAtMs: Long = 0L
+    // Durée demandée par le Hub pour ce device (0 = carte persistante) : une carte
+    // reconstruite doit s'effacer comme l'aurait fait celle qu'elle remplace.
+    @Volatile private var lastHubOverlayDuration: Int = 0
+
     private val sessionMonitor = object : Runnable {
         override fun run() {
             try { reportActiveSession() } catch (e: Exception) { Log.w(TAG, "session monitor", e) }
             cmdHandler.postDelayed(this, 2000L)
+        }
+    }
+
+    // ── Sessions en pause périmées ──────────────────────────────────────────────
+    // Spotify TV (entre autres) ne libère jamais sa MediaSession : elle reste
+    // `active=true` en STATE_PAUSED des heures après qu'on a quitté l'app. Comme on
+    // comptait toute session en pause comme une lecture en cours, on ne voyait
+    // jamais « plus aucune session » : le bandeau TV ne se fermait plus et le Hub
+    // croyait à une lecture éternelle (bandeau figé 2h34 sur un titre YouTube avec
+    // l'état d'une session Spotify fantôme).
+    //
+    // Une pause est jugée périmée au-delà de PAUSED_TTL_MS, mesuré sur le plus
+    // ancien des deux signaux disponibles : la dernière position publiée par l'app,
+    // et l'instant où nous avons vu cette session en pause (pour celles qui
+    // republient leur PlaybackState sans que rien n'avance).
+    private val pausedSince = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun sessionKey(c: android.media.session.MediaController): String =
+        "${c.packageName}#${c.sessionToken.hashCode()}"
+
+    private fun isLiveSession(c: android.media.session.MediaController): Boolean {
+        val st = c.playbackState ?: return false
+        return when (st.state) {
+            PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING -> {
+                pausedSince.remove(sessionKey(c))
+                true
+            }
+            PlaybackState.STATE_PAUSED -> {
+                val now = SystemClock.elapsedRealtime()
+                val seenPausedAt = pausedSince.putIfAbsent(sessionKey(c), now) ?: now
+                val reportedAt = st.lastPositionUpdateTime.takeIf { it > 0L } ?: now
+                now - minOf(seenPausedAt, reportedAt) <= PAUSED_TTL_MS
+            }
+            else -> false
         }
     }
 
@@ -471,10 +530,7 @@ class HubService : Service() {
         try {
             val mgr = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return
             val component = ComponentName(this, HubNotificationListener::class.java)
-            val ctrl = mgr.getActiveSessions(component).firstOrNull {
-                val s = it.playbackState?.state
-                s == PlaybackState.STATE_PLAYING || s == PlaybackState.STATE_PAUSED || s == PlaybackState.STATE_BUFFERING
-            }
+            val ctrl = mgr.getActiveSessions(component).firstOrNull { isLiveSession(it) }
             if (ctrl?.sessionToken != watchedController?.sessionToken) {
                 watchedController?.let { try { it.unregisterCallback(mediaCallback) } catch (_: Exception) {} }
                 watchedController = ctrl
@@ -501,11 +557,11 @@ class HubService : Service() {
         val mgr = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return
         val component = ComponentName(this, HubNotificationListener::class.java)
         val sessions = try { mgr.getActiveSessions(component) } catch (_: SecurityException) { return }
-        val active = sessions.firstOrNull {
-            val s = it.playbackState?.state
-            s == PlaybackState.STATE_PLAYING || s == PlaybackState.STATE_PAUSED || s == PlaybackState.STATE_BUFFERING
-        }
+        // Les sessions disparues n'ont plus à occuper la table des pauses.
+        if (pausedSince.isNotEmpty()) pausedSince.keys.retainAll(sessions.map { sessionKey(it) }.toSet())
+        val active = sessions.firstOrNull { isLiveSession(it) }
         if (active == null) {
+            lastSessionPkg = null
             if (lastReportedSessionState != "stopped") {
                 lastReportedSessionState = "stopped"
                 overlay.hidePlayer()
@@ -561,6 +617,27 @@ class HubService : Service() {
         val muted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
             am.isStreamMute(AudioManager.STREAM_MUSIC) else volPct == 0
 
+        // La carte à l'écran décrit-elle toujours la bonne app ? updatePlayerStatus ne
+        // touche que l'état et la progression : quand une AUTRE app prend la lecture
+        // (on quitte YouTube, la session Spotify reprend la main), le titre, le tag et
+        // l'affiche restent ceux du média précédent, d'où des cartes incohérentes du
+        // genre « YouTube » + « En pause · SPOTIFY ». On la reconstruit alors avec ce
+        // que publie la nouvelle session.
+        //
+        // Deux garde-fous : uniquement si une carte est déjà affichée (ne jamais en
+        // faire surgir une que personne n'a demandée, les overlays se désactivent par
+        // device), et pas dans la foulée d'un bandeau du Hub, dont le titre et
+        // l'affiche valent mieux que des métadonnées souvent vides.
+        val previousPkg = lastSessionPkg
+        lastSessionPkg = pkg
+        val appTookOver = previousPkg != null && previousPkg != pkg
+        val hubJustPosted = SystemClock.elapsedRealtime() - lastHubOverlayAtMs < HUB_OVERLAY_GRACE_MS
+        if (appTookOver && !hubJustPosted && overlay.isPlayerVisible()) {
+            val shownName = displayAppName(pkg, appLabel)
+            Log.i(TAG, "Overlay: $previousPkg -> $pkg, carte reconstruite")
+            overlay.showPlayer(title ?: shownName, "", shownName, art, "poster", lastHubOverlayDuration)
+        }
+
         // Toujours update l'overlay à chaque tick (sinon la barre de progression ne bouge
         // pas et le badge ⏸/▶ ne reflète pas le state).
         // Le bandeau TV affiche un nom lisible : pour une app que packageToAppLabel ne
@@ -605,10 +682,7 @@ class HubService : Service() {
         return try {
             val mgr = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return null
             val component = ComponentName(this, HubNotificationListener::class.java)
-            mgr.getActiveSessions(component).firstOrNull {
-                val s = it.playbackState?.state
-                s == PlaybackState.STATE_PLAYING || s == PlaybackState.STATE_PAUSED || s == PlaybackState.STATE_BUFFERING
-            }
+            mgr.getActiveSessions(component).firstOrNull { isLiveSession(it) }
         } catch (e: Exception) { Log.w(TAG, "activeMediaController: ${e.message}"); null }
     }
 

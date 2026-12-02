@@ -42,7 +42,9 @@ class OverlayManager(private val ctx: Context) {
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
     private var smallView: View? = null
-    private var playerView: View? = null
+    // @Volatile : écrit sur le main thread (handler), lu depuis cmdHandler par
+    // isPlayerVisible() avant de décider de reconstruire la carte.
+    @Volatile private var playerView: View? = null
     private val hideSmallRunnable = Runnable { hideSmall(true) }
     private val hidePlayerRunnable = Runnable { hidePlayer(true) }
     private val httpClient by lazy {
@@ -284,6 +286,9 @@ class OverlayManager(private val ctx: Context) {
         val s = totalSec % 60L
         return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%d:%02d", m, s)
     }
+
+    /** Une carte player est-elle à l'écran ? (pour ne la reconstruire que si oui) */
+    fun isPlayerVisible(): Boolean = playerView != null
 
     fun hidePlayer() = handler.post { hidePlayer(true) }
     fun hideAll() = handler.post { hideSmall(false); hidePlayer(true) }

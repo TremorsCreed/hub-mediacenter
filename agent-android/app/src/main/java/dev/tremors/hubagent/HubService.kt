@@ -110,10 +110,35 @@ class HubService : Service() {
         )
     }
 
+    // L'inventaire des apps partait seulement à la connexion : une app installée ensuite
+    // (FrontStation, 2026-12) restait absente du Hub jusqu'au redémarrage de l'agent.
+    // On le renvoie à chaque installation, mise à jour ou désinstallation, regroupées sur 3 s.
+    private val sendInventory = Runnable {
+        try { webSocket?.send(AppInventory.inventoryMessage(this@HubService)) }
+        catch (e: Exception) { Log.w(TAG, "apps inventory: ${e.message}") }
+    }
+
+    private val packagesReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            cmdHandler.removeCallbacks(sendInventory)
+            cmdHandler.postDelayed(sendInventory, 3000L)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         startForeground(NOTIF_ID, buildNotification("Connecting..."))
+        val filter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(packagesReceiver, filter, Context.RECEIVER_EXPORTED)
+            else registerReceiver(packagesReceiver, filter)
+        } catch (e: Exception) { Log.w(TAG, "packages receiver: ${e.message}") }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -131,6 +156,8 @@ class HubService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        try { unregisterReceiver(packagesReceiver) } catch (_: Exception) {}
+        cmdHandler.removeCallbacks(sendInventory)
         try { watchedController?.unregisterCallback(mediaCallback) } catch (_: Exception) {}
         try { (getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager)?.removeOnActiveSessionsChangedListener(sessionsChangedListener) } catch (_: Exception) {}
         webSocket?.close(1000, "Service stopped")

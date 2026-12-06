@@ -1,4 +1,5 @@
 import { WebSocketServer, WebSocket } from 'ws'
+import { resolveQuit } from './frontstation'
 import { IncomingMessage, Server } from 'http'
 import { db } from './db'
 import { WsMessage, WsPlayCommand, DeviceCapability } from './types'
@@ -323,6 +324,10 @@ async function handleAgentMessage(device_id: string, msg: WsMessage) {
       })
       break
     }
+    case 'frontstation_quit_result': {
+      resolveQuit((msg.request_id as string) ?? null, { ok: !!msg.ok, detail: String(msg.detail ?? '') })
+      break
+    }
     case 'launchbox_reset_result': {
       console.log(`[launchbox] reset result from ${device_id}: killed=${msg.killed} relaunched=${msg.relaunched} — ${msg.detail}`)
       break
@@ -567,6 +572,13 @@ export function sendNotify(device_id: string, text: string): boolean {
   const agent = agents.get(device_id)
   if (!agent || agent.ws.readyState !== WebSocket.OPEN) return false
   agent.ws.send(JSON.stringify({ type: 'notify', text }))
+  return true
+}
+
+export function sendRaw(device_id: string, payload: Record<string, unknown>): boolean {
+  const agent = agents.get(device_id)
+  if (!agent || agent.ws.readyState !== WebSocket.OPEN) return false
+  agent.ws.send(JSON.stringify(payload))
   return true
 }
 

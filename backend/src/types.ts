@@ -68,6 +68,7 @@ export type WsMessageType =
   | 'error'
   | 'launchbox_reset'
   | 'launchbox_reset_result'
+  | 'frontstation_quit_result'
 
 export interface WsMessage {
   type: WsMessageType

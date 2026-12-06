@@ -134,7 +134,16 @@ export function applyUpdate(deviceId: string, u: SessionUpdate): { firstPlaying:
   const key = u.req || `manual-${deviceId}`
   const cur = sessions.get(deviceId)
   const sameGame = !!cur && cur.req === key
-  const r = u.req ? requests.get(u.req) : undefined
+  let r = u.req ? requests.get(u.req) : undefined
+  // Demande non créée par le Hub (lien lancé à la main, tests, Zaparoo plus tard) : on la suit aussi.
+  if (u.req && !r) {
+    r = {
+      req: u.req, device_id: deviceId, profile_id: null, rom_id: u.rom_id ?? 0, mode: u.host ? 'host' : 'solo',
+      state: 'sent', name: u.name, platform: u.platform, cover_path: u.cover_path, message: '', minutes: null,
+      created_at: now, updated_at: now,
+    }
+    requests.set(u.req, r)
+  }
   let firstPlaying = false
 
   if (u.state === 'ended' || u.state === 'error') {
@@ -198,5 +207,21 @@ export function sendQuit(ip: string, port = 55355): Promise<void> {
     sock.once('error', e => finish(e))
     sock.send(Buffer.from('QUIT'), port, ip, e => finish(e ?? undefined))
     setTimeout(() => finish(new Error('délai dépassé')), 3000)
+  })
+}
+
+// Quit via l'agent PC (WebSocket) : attend sa réponse `frontstation_quit_result`.
+const quitWaiters = new Map<string, (r: { ok: boolean; detail: string }) => void>()
+
+export function resolveQuit(requestId: string | null, r: { ok: boolean; detail: string }): void {
+  if (!requestId) return
+  const w = quitWaiters.get(requestId)
+  if (w) { quitWaiters.delete(requestId); w(r) }
+}
+
+export function waitQuit(requestId: string, timeoutMs = 4000): Promise<{ ok: boolean; detail: string }> {
+  return new Promise(resolve => {
+    const t = setTimeout(() => { quitWaiters.delete(requestId); resolve({ ok: false, detail: "l'agent PC n'a pas répondu" }) }, timeoutMs)
+    quitWaiters.set(requestId, r => { clearTimeout(t); resolve(r) })
   })
 }

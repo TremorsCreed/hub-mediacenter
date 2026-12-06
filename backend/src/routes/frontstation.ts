@@ -1,11 +1,17 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db'
-import { applyUpdate, getSession, sendQuit } from '../frontstation'
+import { randomUUID } from 'node:crypto'
+import { applyUpdate, getSession, sendQuit, waitQuit } from '../frontstation'
+import { isConnected, sendRaw } from '../ws'
 
 // Contrat FrontStation <-> Hub. Sans authentification (réseau local, comme les agents) :
 // l'appareil est reconnu à l'adresse IP de la requête (devices.ip).
 const router = Router()
+
+function sendPlayWs(id: string, request_id: string, port: number): boolean {
+  return sendRaw(id, { type: 'frontstation_quit', request_id, port })
+}
 
 function cleanIp(raw: string | undefined): string {
   if (!raw) return ''
@@ -79,9 +85,20 @@ const QuitSchema = z.object({ device_id: z.string().min(1) })
 router.post('/quit', async (req, res) => {
   const parsed = QuitSchema.safeParse(req.body ?? {})
   if (!parsed.success) return res.status(400).json({ error: 'device_id requis' })
-  const { rows } = await db.execute({ sql: 'SELECT id, name, ip FROM devices WHERE id = ?', args: [parsed.data.device_id] })
+  const { rows } = await db.execute({ sql: 'SELECT id, name, ip, platform FROM devices WHERE id = ?', args: [parsed.data.device_id] })
   const dev = rows[0] as any
   if (!dev) return res.status(404).json({ error: 'appareil introuvable' })
+  // PC : le pare-feu Windows bloque l'UDP entrant, l'agent envoie le QUIT en local.
+  if (dev.platform === 'pc_windows') {
+    if (!isConnected(dev.id)) return res.status(503).json({ error: 'agent PC hors ligne' })
+    const request_id = randomUUID()
+    const port = getSession(dev.id)?.ra_cmd_port ?? 55355
+    const wait = waitQuit(request_id)
+    if (!sendPlayWs(dev.id, request_id, port)) return res.status(503).json({ error: "envoi à l'agent impossible" })
+    const r = await wait
+    if (!r.ok) return res.status(502).json({ error: `quit via l'agent impossible : ${r.detail}` })
+    return res.json({ ok: true, sent: 'QUIT', via: 'agent', detail: r.detail })
+  }
   if (!dev.ip) return res.status(409).json({ error: 'adresse IP de l\'appareil inconnue' })
   const port = getSession(dev.id)?.ra_cmd_port ?? 55355
   try {

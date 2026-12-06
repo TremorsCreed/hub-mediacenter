@@ -1,6 +1,7 @@
 // Client WebSocket — connexion au Hub avec reconnect exponential backoff.
 // Mêmes patterns que l'agent Android (register, state_update, ping/pong, config push).
 
+import dgram from 'node:dgram'
 import WebSocket from 'ws'
 import { config, save } from './config.js'
 import { platformLabel } from './config.js'
@@ -144,6 +145,21 @@ function handleMessage(msg: WsMessage) {
           }
         })
         .catch(e => console.error('[launchbox] reset error:', e))
+      break
+    }
+    case 'frontstation_quit': {
+      // Le pare-feu Windows bloque l'UDP entrant vers RetroArch : le Hub nous demande
+      // d'envoyer le QUIT en local (127.0.0.1), ce qui passe.
+      const port = Number(msg.port) || 55355
+      const sock = dgram.createSocket('udp4')
+      const reply = (ok: boolean, detail: string) => {
+        try { sock.close() } catch {}
+        if (ws?.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'frontstation_quit_result', ok, detail, request_id: (msg.request_id as string) ?? null }))
+        }
+      }
+      sock.once('error', e => reply(false, e.message))
+      sock.send(Buffer.from('QUIT'), port, '127.0.0.1', e => reply(!e, e ? e.message : `QUIT envoyé à 127.0.0.1:${port}`))
       break
     }
     case 'control': {

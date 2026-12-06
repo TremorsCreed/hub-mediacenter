@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { Library, History, Film, Radio, Compass, Gamepad2, ChevronLeft, ChevronRight, ShieldCheck, Home, ListVideo, Sparkles, Menu, Eye, EyeOff } from 'lucide-react'
+import { Library, History, Film, Radio, Compass, Gamepad2, Joystick, ChevronLeft, ChevronRight, ShieldCheck, Home, ListVideo, Sparkles, Menu, Eye, EyeOff } from 'lucide-react'
 import { api, CATALOGS_CHANGED, type CatalogKey } from '../api'
 import { useUser, initials } from '../UserContext'
 import { usePersistedState } from '../usePersistedState'
@@ -20,10 +20,11 @@ const CATALOGS: { key: CatalogKey; label: string; to: string; icon: typeof Compa
   { key: 'iptv', label: 'IPTV', to: '/catalog/iptv', icon: Radio },
   { key: 'plex', label: 'Plex', to: '/catalog/plex', icon: Film },
   { key: 'launchbox', label: 'LaunchBox', to: '/catalog/launchbox', icon: Gamepad2 },
+  { key: 'games', label: 'Jeux', to: '/catalog/games', icon: Joystick },
 ]
 
 export default function Layout() {
-  const [modules, setModules] = useState<{ plex: boolean; iptv: boolean; discover: boolean; launchbox: boolean }>({ plex: false, iptv: false, discover: false, launchbox: false })
+  const [modules, setModules] = useState<{ plex: boolean; iptv: boolean; discover: boolean; launchbox: boolean; games: boolean }>({ plex: false, iptv: false, discover: false, launchbox: false, games: true })
   const [inboxCount, setInboxCount] = useState(0)
   // Catalogues masqués (réglage global) + mode gestion qui révèle les masqués et
   // épingle les yeux (indispensable sur mobile, où il n'y a pas de survol).
@@ -37,7 +38,7 @@ export default function Layout() {
   const { currentUser, switchProfile } = useUser()
   const isMobile = useIsMobile()
   // Modules « immersifs » qui gèrent leur propre layout interne (sidebars latérales)
-  const IMMERSIVE_PATHS = ['/catalog/iptv', '/catalog/plex', '/catalog/launchbox']
+  const IMMERSIVE_PATHS = ['/catalog/iptv', '/catalog/plex', '/catalog/launchbox', '/catalog/games']
   const isImmersive = IMMERSIVE_PATHS.includes(location.pathname) || location.pathname.startsWith('/admin')
 
   // Sur mobile, la sidebar est un drawer (toujours « étendue » dedans). Le mode
@@ -62,7 +63,7 @@ export default function Layout() {
       api.iptv.credentials().catch(() => []),
       fetch('/api/launchbox/platforms').then(r => r.json()).catch(() => []),
     ]).then(([plex, iptv, lbPlatforms]) => {
-      setModules({ plex: plex.connected, iptv: iptv.length > 0, discover: plex.connected, launchbox: lbPlatforms.length > 0 })
+      setModules({ plex: plex.connected, iptv: iptv.length > 0, discover: plex.connected, launchbox: lbPlatforms.length > 0, games: true })
     })
   }, [])
 

@@ -1,0 +1,475 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Gamepad2, Joystick, Search, Play, Loader2, AlertCircle, Library, ChevronLeft, ChevronRight, ChevronDown,
+  X, MonitorPlay, Users, Square, Check, Link2, History,
+} from 'lucide-react'
+import {
+  api, gameCoverUrl, GameApiError, GameAccount, GamePlatform, GameRom, GameRomDetail, GameTarget, GameRequest,
+} from '../api'
+import { useUser } from '../UserContext'
+import { usePersistedState } from '../usePersistedState'
+import { useModalA11y } from '../useModalA11y'
+import { PosterSkeletons } from '../components/Skeleton'
+import MobileSheet from '../components/MobileSheet'
+import RommLinkModal from '../components/RommLinkModal'
+import Toast from '../components/Toast'
+
+const PAGE_SIZE = 48
+
+// ── Jaquette avec repli ──────────────────────────────────────────────────────
+function Cover({ path, alt, className = '' }: { path: string | null; alt: string; className?: string }) {
+  const [err, setErr] = useState(false)
+  if (!path || err) {
+    return <div className={`flex items-center justify-center bg-surface-2 text-zinc-600 ${className}`}><Gamepad2 size={32} /></div>
+  }
+  return <img src={gameCoverUrl(path)} alt={alt} loading="lazy" onError={() => setErr(true)} className={`object-cover ${className}`} />
+}
+
+function GameCard({ game, onOpen }: { game: GameRom; onOpen: (g: GameRom) => void }) {
+  return (
+    <button
+      onClick={() => onOpen(game)}
+      className="group w-full flex flex-col bg-surface border border-border rounded-lg overflow-hidden hover:border-accent/60 transition active:scale-[0.97] text-left"
+    >
+      <div className="relative w-full aspect-[3/4] bg-surface-2 shrink-0">
+        <Cover path={game.cover_small} alt="" className="w-full h-full" />
+        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
+          <Play size={28} className="text-white fill-white" />
+        </div>
+      </div>
+      <div className="p-2 min-w-0">
+        <p className="text-xs font-medium text-zinc-200 line-clamp-2 leading-tight">{game.name}</p>
+        <p className="text-[10px] text-muted truncate mt-0.5">{game.platform_name}</p>
+      </div>
+    </button>
+  )
+}
+
+// ── Suivi d'une demande de lancement ─────────────────────────────────────────
+const STATE_LABEL: Record<string, string> = {
+  sent: 'Lancement…',
+  starting: 'Préparation du jeu…',
+  playing: 'En jeu',
+  ended: 'Partie terminée',
+  error: 'Échec du lancement',
+}
+
+function RequestStatus({ req, deviceName, deviceId, onQuit }: { req: string; deviceName: string; deviceId: string; onQuit: () => void }) {
+  const [r, setR] = useState<GameRequest | null>(null)
+  const [lost, setLost] = useState(false)
+  const [quitting, setQuitting] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    let t: ReturnType<typeof setTimeout>
+    const tick = async () => {
+      try {
+        const s = await api.games.request(req)
+        if (!alive) return
+        setR(s)
+        if (s.state === 'ended' || s.state === 'error') return
+      } catch (e) {
+        if (!alive) return
+        if (e instanceof GameApiError && e.code.startsWith('http_404')) { setLost(true); return }
+      }
+      t = setTimeout(tick, 1500)
+    }
+    tick()
+    return () => { alive = false; clearTimeout(t) }
+  }, [req])
+
+  const state = r?.state ?? 'sent'
+  const active = state === 'sent' || state === 'starting' || state === 'playing'
+  const quit = async () => {
+    setQuitting(true)
+    try { await api.games.quit(deviceId); onQuit() } catch { /* le statut reflétera l'état réel */ } finally { setQuitting(false) }
+  }
+
+  if (lost) return <div className="text-sm text-muted">Cette demande n'est plus suivie.</div>
+  return (
+    <div className="space-y-2" role="status" aria-live="polite">
+      <div className={`flex items-center gap-2 text-sm font-medium ${state === 'error' ? 'text-danger' : state === 'playing' ? 'text-success' : 'text-zinc-200'}`}>
+        {active && state !== 'playing' && <Loader2 size={15} className="animate-spin" />}
+        {state === 'playing' && <Check size={15} />}
+        {state === 'error' && <AlertCircle size={15} />}
+        <span>{STATE_LABEL[state]} sur {deviceName}</span>
+      </div>
+      {state === 'error' && r?.message && <p className="text-xs text-danger/90">{r.message}</p>}
+      {state === 'ended' && r?.minutes != null && <p className="text-xs text-muted">{Math.max(1, Math.round(r.minutes))} min de jeu.</p>}
+      {state === 'ended' && r?.message && <p className="text-xs text-muted">{r.message}</p>}
+      {(state === 'starting' || state === 'playing') && (
+        <button onClick={quit} disabled={quitting}
+          className="inline-flex items-center gap-2 min-h-11 px-3 rounded border border-border text-sm text-zinc-200 hover:border-danger hover:text-danger transition-colors disabled:opacity-50">
+          {quitting ? <Loader2 size={14} className="animate-spin" /> : <Square size={14} fill="currentColor" />} Quitter la partie
+        </button>
+      )}
+    </div>
+  )
+}
+
+// ── Fiche d'un jeu ───────────────────────────────────────────────────────────
+function GameDetail({ game, onClose, onAccountError }: { game: GameRom; onClose: () => void; onAccountError: (e: unknown) => boolean }) {
+  const { currentUser } = useUser()
+  const ref = useModalA11y(true, onClose)
+  const [detail, setDetail] = useState<GameRomDetail | null>(null)
+  const [targets, setTargets] = useState<GameTarget[] | null>(null)
+  const [deviceId, setDeviceId] = usePersistedState<string>('hub.games.device', '')
+  const [host, setHost] = useState(false)
+  const [launching, setLaunching] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [launched, setLaunched] = useState<{ req: string; deviceId: string } | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    api.games.rom(game.id).then(d => { if (alive) setDetail(d) }).catch(e => { if (alive) onAccountError(e) })
+    api.games.devices().then(({ devices, default_device_id }) => {
+      if (!alive) return
+      setTargets(devices)
+      // Défaut : appareil du profil, sinon dernier choix, s'ils sont utilisables.
+      const ok = (id: string | null | undefined) => !!id && devices.some(d => d.id === id && d.supported && d.online)
+      if (ok(default_device_id)) setDeviceId(default_device_id!)
+      else if (!ok(deviceId)) setDeviceId(devices.find(d => d.supported && d.online)?.id ?? '')
+    }).catch(() => { if (alive) setTargets([]) })
+    return () => { alive = false }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game.id])
+
+  const chosen = targets?.find(t => t.id === deviceId)
+  const g = detail ?? game
+  const meta = detail ? [
+    detail.first_release_date ? String(new Date(Number(detail.first_release_date) < 1e11 ? Number(detail.first_release_date) * 1000 : detail.first_release_date).getFullYear()) : '',
+    ...(detail.genres ?? []).slice(0, 3),
+  ].filter(Boolean) : []
+
+  const play = async () => {
+    if (!chosen || launching) return
+    setLaunching(true); setError(null)
+    try {
+      const { req } = await api.games.play({ device_id: chosen.id, rom_id: game.id, ...(host ? { mode: 'host' as const } : {}) })
+      setLaunched({ req, deviceId: chosen.id })
+    } catch (e) {
+      if (!onAccountError(e)) setError((e as Error).message || 'Lancement impossible')
+    } finally { setLaunching(false) }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4" onClick={onClose}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={game.name}
+        className="bg-surface border border-border md:rounded-xl rounded-t-xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto relative"
+        onClick={e => e.stopPropagation()}>
+        <button onClick={onClose} aria-label="Fermer" className="absolute top-2 right-2 z-10 w-11 h-11 flex items-center justify-center text-muted hover:text-white"><X size={20} /></button>
+
+        <div className="flex flex-col sm:flex-row gap-4 p-4 sm:p-5">
+          <div className="w-32 sm:w-44 shrink-0 mx-auto sm:mx-0 aspect-[3/4] rounded-lg overflow-hidden bg-surface-2 ring-1 ring-border">
+            <Cover path={g.cover_large ?? g.cover_small} alt={game.name} className="w-full h-full" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-3">
+            <div className="pr-8">
+              <h2 className="text-lg font-bold text-white leading-tight">{game.name}</h2>
+              <p className="text-xs text-muted mt-1">{[game.platform_name, ...meta].join(' · ')}</p>
+            </div>
+            {g.summary && <p className="text-xs text-zinc-300 leading-relaxed line-clamp-6">{g.summary}</p>}
+            {detail && (detail.companies.length > 0 || detail.player_count) && (
+              <p className="text-[11px] text-muted">
+                {detail.companies.slice(0, 2).join(', ')}{detail.companies.length > 0 && detail.player_count ? ' · ' : ''}{detail.player_count ? `${detail.player_count} joueur(s)` : ''}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="border-t border-border p-4 sm:p-5 space-y-4">
+          {launched ? (
+            <>
+              <RequestStatus req={launched.req} deviceId={launched.deviceId}
+                deviceName={targets?.find(t => t.id === launched.deviceId)?.name ?? 'l\'appareil'} onQuit={() => { /* l'état se met à jour via le suivi */ }} />
+              <button onClick={() => setLaunched(null)} className="text-xs text-muted hover:text-white underline underline-offset-2">Relancer ou changer d'appareil</button>
+            </>
+          ) : (
+            <>
+              <fieldset>
+                <legend className="text-[11px] uppercase tracking-widest text-muted mb-2">Jouer sur</legend>
+                {targets === null ? (
+                  <div className="h-11 rounded bg-surface-2 animate-pulse" />
+                ) : targets.length === 0 ? (
+                  <p className="text-sm text-muted">Aucun appareil trouvé.</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {targets.map(t => {
+                      const usable = t.supported && t.online
+                      const sel = deviceId === t.id
+                      return (
+                        <button key={t.id} type="button" disabled={!usable} aria-pressed={sel}
+                          onClick={() => setDeviceId(t.id)}
+                          className={`flex items-center gap-2 min-h-11 px-3 rounded border text-left text-sm transition-colors ${
+                            sel ? 'border-accent bg-accent/10 text-white' : 'border-border text-zinc-300 hover:border-zinc-500'
+                          } disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:border-border`}>
+                          <MonitorPlay size={15} className="shrink-0 text-muted" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate">{t.name}</span>
+                            {!usable && <span className="block text-[10px] text-muted truncate">{!t.supported ? t.reason : 'Hors ligne'}</span>}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </fieldset>
+
+              <label className="flex items-center gap-2 min-h-11 cursor-pointer w-fit">
+                <input type="checkbox" className="accent-amber-500 w-4 h-4" checked={host} onChange={e => setHost(e.target.checked)} />
+                <Users size={15} className="text-muted" />
+                <span className="text-sm text-zinc-200">Jouer à plusieurs</span>
+                <span className="text-[11px] text-muted">(ouvre une partie réseau)</span>
+              </label>
+
+              {error && <div role="alert" className="flex items-center gap-2 text-xs text-danger bg-danger/10 border border-danger/30 rounded p-2"><AlertCircle size={14} className="shrink-0" />{error}</div>}
+              {!currentUser && <p className="text-xs text-muted">Choisis un profil pour jouer.</p>}
+
+              <button onClick={play} disabled={!chosen || !chosen.supported || !chosen.online || launching}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-11 px-6 rounded bg-accent text-black text-sm font-semibold hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                {launching ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} fill="currentColor" />} Jouer
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Page ─────────────────────────────────────────────────────────────────────
+export default function Games() {
+  const { currentUser } = useUser()
+  const [account, setAccount] = useState<GameAccount | null>(null)
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [platforms, setPlatforms] = useState<GamePlatform[]>([])
+  const [platformId, setPlatformId] = usePersistedState<number>('hub.games.platform', 0) // 0 = toutes
+  const [q, setQ] = useState('')
+  const [debouncedQ, setDebouncedQ] = useState('')
+  const [items, setItems] = useState<GameRom[]>([])
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [recent, setRecent] = useState<GameRom[] | null>(null)
+  const [opened, setOpened] = useState<GameRom | null>(null)
+  const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null)
+  const [platformsCollapsed, setPlatformsCollapsed] = useState(false)
+  const [platSheetOpen, setPlatSheetOpen] = useState(false)
+  const sentinelRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const fetchedRef = useRef(0)
+  const seqRef = useRef(0)
+
+  const flash = (msg: string, ok: boolean) => { setToast({ msg, ok }); setTimeout(() => setToast(null), 3500) }
+
+  // Erreurs liées au compte (non associé / jeton expiré) : on bascule sur l'invitation.
+  // Retourne vrai si l'erreur a été prise en charge.
+  const handleAccountError = useCallback((e: unknown): boolean => {
+    if (e instanceof GameApiError && (e.code === 'not_linked' || e.code === 'token_expired')) {
+      setAccount(a => ({ ...(a ?? { linked: false }), linked: e.code === 'token_expired' ? true : false, expired: e.code === 'token_expired' }))
+      return true
+    }
+    return false
+  }, [])
+
+  const loadAccount = useCallback(() => {
+    api.games.account().then(setAccount).catch(() => setAccount({ linked: false }))
+  }, [])
+  useEffect(() => { loadAccount() }, [loadAccount, currentUser?.id])
+
+  const ready = !!account?.linked && !account.expired
+  const acctKey = account?.username ?? ''
+
+  // Consoles + derniers joués
+  useEffect(() => {
+    if (!ready) return
+    api.games.platforms().then(p => {
+      setPlatforms(p)
+      if (platformId && !p.some(x => x.id === platformId)) setPlatformId(0)
+    }).catch(e => { if (!handleAccountError(e)) setError((e as Error).message) })
+    setRecent(null)
+    api.games.recent().then(setRecent).catch(e => { if (!handleAccountError(e)) setRecent([]) })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, acctKey])
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q.trim()), 300)
+    return () => clearTimeout(t)
+  }, [q])
+
+  // Liste (réinitialisée quand les filtres changent)
+  useEffect(() => {
+    if (!ready) return
+    const seq = ++seqRef.current
+    setLoading(true); setError(null); setItems([]); setTotal(0); fetchedRef.current = 0
+    api.games.roms({ platform_id: platformId || undefined, q: debouncedQ || undefined, limit: PAGE_SIZE, offset: 0 })
+      .then(r => {
+        if (seq !== seqRef.current) return
+        setItems(r.items); setTotal(r.total); fetchedRef.current = r.offset + r.limit
+      })
+      .catch(e => { if (seq === seqRef.current && !handleAccountError(e)) setError((e as Error).message) })
+      .finally(() => { if (seq === seqRef.current) setLoading(false) })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, acctKey, platformId, debouncedQ])
+
+  const hasMore = fetchedRef.current < total
+  const loadMore = useCallback(() => {
+    if (loadingMore || loading || fetchedRef.current >= total) return
+    const seq = seqRef.current
+    const offset = fetchedRef.current
+    setLoadingMore(true)
+    api.games.roms({ platform_id: platformId || undefined, q: debouncedQ || undefined, limit: PAGE_SIZE, offset })
+      .then(r => {
+        if (seq !== seqRef.current) return
+        setItems(prev => [...prev, ...r.items]); fetchedRef.current = offset + r.limit
+      })
+      .catch(() => { /* la prochaine intersection réessaiera */ })
+      .finally(() => setLoadingMore(false))
+  }, [loadingMore, loading, total, platformId, debouncedQ])
+
+  useEffect(() => {
+    const el = sentinelRef.current
+    if (!el) return
+    const obs = new IntersectionObserver(([e]) => { if (e.isIntersecting) loadMore() }, { root: contentRef.current, rootMargin: '300px' })
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [loadMore, ready])
+
+  const current = platforms.find(p => p.id === platformId)
+
+  const platformsList = (collapsed: boolean) => (
+    <nav className="flex-1 py-1 overflow-y-auto" aria-label="Consoles">
+      {[{ id: 0, name: 'Toutes les consoles', rom_count: 0 }, ...platforms].map(p => {
+        const active = platformId === p.id
+        return (
+          <button key={p.id}
+            onClick={() => { setPlatformId(p.id); setPlatSheetOpen(false) }}
+            title={collapsed ? p.name : undefined}
+            aria-current={active ? 'true' : undefined}
+            className={`w-full flex items-center py-3 text-sm transition-colors text-left border-l-2 ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-4'} ${
+              active ? 'bg-surface-2 text-white border-accent' : 'text-muted hover:text-zinc-200 hover:bg-surface-2/50 border-transparent'
+            }`}>
+            {p.id === 0 ? <Library size={15} strokeWidth={1.8} /> : <Gamepad2 size={15} strokeWidth={1.8} />}
+            {!collapsed && <span className="truncate flex-1">{p.name}</span>}
+            {!collapsed && p.rom_count > 0 && <span className="text-[10px] text-zinc-600 tabular-nums">{p.rom_count}</span>}
+          </button>
+        )
+      })}
+    </nav>
+  )
+
+  // ── Compte non associé / expiré ─────────────────────────────────────────────
+  if (account && !ready) {
+    return (
+      <div className="h-full overflow-y-auto flex items-center justify-center p-6">
+        <div className="max-w-sm w-full text-center space-y-4">
+          <div className="mx-auto w-14 h-14 rounded-full bg-accent/15 text-accent flex items-center justify-center"><Joystick size={26} /></div>
+          <h1 className="text-xl font-bold">{account.expired ? 'Compte RomM à renouveler' : 'Associe ton compte RomM'}</h1>
+          <p className="text-sm text-muted">
+            {account.expired
+              ? `Le jeton RomM de ${currentUser?.name ?? 'ce profil'} a expiré. Réassocie le compte pour retrouver tes jeux.`
+              : `Pour parcourir ta bibliothèque et lancer des jeux, ${currentUser?.name ?? 'ce profil'} doit être relié à son compte RomM.`}
+          </p>
+          {currentUser ? (
+            <button onClick={() => setLinkOpen(true)}
+              className="inline-flex items-center justify-center gap-2 min-h-11 px-5 rounded bg-accent text-black text-sm font-semibold hover:bg-accent-hover transition-colors">
+              <Link2 size={16} /> Associer un compte RomM
+            </button>
+          ) : <p className="text-xs text-muted">Choisis d'abord un profil.</p>}
+        </div>
+        {linkOpen && currentUser && (
+          <RommLinkModal userId={currentUser.id} name={currentUser.name}
+            onClose={() => setLinkOpen(false)}
+            onLinked={() => { setLinkOpen(false); loadAccount(); flash('Compte RomM associé', true) }} />
+        )}
+        {toast && <Toast msg={toast.msg} ok={toast.ok} />}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full">
+      {/* Sidebar consoles (desktop) */}
+      <aside
+        className={`hidden md:flex ${platformsCollapsed ? 'w-14 cursor-pointer' : 'w-52'} shrink-0 bg-base/60 border-r border-border flex-col transition-[width] duration-200 overflow-hidden`}
+        onClick={e => { if (platformsCollapsed && !(e.target as HTMLElement).closest('button')) setPlatformsCollapsed(false) }}
+      >
+        <div className="h-[53px] shrink-0 border-b border-border flex items-center px-3">
+          {platformsCollapsed
+            ? <Joystick size={16} strokeWidth={1.8} className="mx-auto text-muted" />
+            : <span className="text-sm font-semibold text-white truncate">Jeux</span>}
+        </div>
+        {platformsList(platformsCollapsed)}
+        <div className="h-[45px] shrink-0 border-t border-border flex items-center px-3">
+          <button onClick={() => setPlatformsCollapsed(v => !v)} title={platformsCollapsed ? 'Agrandir' : 'Réduire'}
+            aria-label={platformsCollapsed ? 'Agrandir la liste des consoles' : 'Réduire la liste des consoles'}
+            className={`text-zinc-600 hover:text-zinc-300 transition-colors ${platformsCollapsed ? 'mx-auto' : 'ml-auto'}`}>
+            {platformsCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+          </button>
+        </div>
+      </aside>
+
+      <MobileSheet open={platSheetOpen} onClose={() => setPlatSheetOpen(false)} title="Consoles">
+        {platformsList(false)}
+      </MobileSheet>
+
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Barre de contrôles */}
+        <div className="flex items-center gap-2 px-3 md:px-4 py-2 md:py-0 md:min-h-[53px] border-b border-border shrink-0 flex-wrap">
+          <button onClick={() => setPlatSheetOpen(true)}
+            className="md:hidden flex items-center gap-2 h-11 px-3 bg-surface border border-border rounded text-sm text-zinc-200 shrink-0">
+            <Gamepad2 size={15} strokeWidth={1.8} />
+            <span className="truncate max-w-[34vw]">{current?.name || 'Consoles'}</span>
+            <ChevronDown size={14} className="text-muted" />
+          </button>
+          <div className="relative basis-full order-last md:order-none md:basis-auto md:flex-1 md:min-w-[180px] md:max-w-sm">
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
+            <input type="search" placeholder="Rechercher un jeu…" aria-label="Rechercher un jeu" value={q} onChange={e => setQ(e.target.value)}
+              className="w-full bg-surface border border-border rounded pl-8 pr-3 py-2.5 md:py-1.5 text-sm text-zinc-200 placeholder-zinc-500" />
+          </div>
+          {total > 0 && <span className="text-xs text-muted shrink-0">{total} jeu{total !== 1 ? 'x' : ''}</span>}
+          {account?.username && <span className="ml-auto text-[11px] text-muted truncate max-w-[40vw]" title="Compte RomM du profil">RomM : {account.username}</span>}
+        </div>
+
+        <div ref={contentRef} className="flex-1 overflow-y-auto p-4 space-y-6">
+          {error && (
+            <div role="alert" className="flex items-center gap-2 text-sm text-danger bg-danger/10 border border-danger/30 rounded p-3">
+              <AlertCircle size={15} /> {error}
+            </div>
+          )}
+
+          {/* Derniers joués */}
+          {!debouncedQ && (recent === null || recent.length > 0) && (
+            <section aria-label="Derniers joués">
+              <h2 className="flex items-center gap-1.5 text-xs uppercase tracking-widest text-muted mb-2"><History size={13} /> Derniers joués</h2>
+              {recent === null ? (
+                <div className="flex gap-3 overflow-hidden">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="w-28 shrink-0 aspect-[3/4] rounded bg-surface-2 animate-pulse" />)}</div>
+              ) : (
+                <div className="flex gap-3 overflow-x-auto pb-2 -mx-1 px-1">
+                  {recent.map(g => <div key={g.id} className="w-28 shrink-0"><GameCard game={g} onOpen={setOpened} /></div>)}
+                </div>
+              )}
+            </section>
+          )}
+
+          <section aria-label="Jeux">
+            {(!debouncedQ && recent && recent.length > 0) && <h2 className="text-xs uppercase tracking-widest text-muted mb-2">{current?.name ?? 'Tous les jeux'}</h2>}
+            {loading && items.length === 0 && <PosterSkeletons count={18} />}
+            {items.length > 0 && (
+              <div className={`grid gap-3 ${loading ? 'opacity-60' : ''}`} style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))' }}>
+                {items.map(g => <GameCard key={g.id} game={g} onOpen={setOpened} />)}
+              </div>
+            )}
+            {!loading && !error && items.length === 0 && <div className="text-center py-16 text-muted text-sm">Aucun jeu trouvé</div>}
+            <div ref={sentinelRef} className="h-4" />
+            {loadingMore && hasMore && <div className="flex justify-center py-4 text-muted"><Loader2 size={18} className="animate-spin" /></div>}
+          </section>
+        </div>
+      </div>
+
+      {opened && <GameDetail game={opened} onClose={() => setOpened(null)} onAccountError={handleAccountError} />}
+      {toast && <Toast msg={toast.msg} ok={toast.ok} />}
+    </div>
+  )
+}

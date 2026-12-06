@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api, User, Device, SpotifyStatus, TraktStatus } from '../api'
 import { useUser, initials } from '../UserContext'
-import { ShieldCheck, Plus, Trash2, Pencil, X, Loader2, Nfc, Music2, Clapperboard } from 'lucide-react'
+import { ShieldCheck, Plus, Trash2, Pencil, X, Loader2, Nfc, Music2, Clapperboard, Gamepad2 } from 'lucide-react'
 import TraktLinkModal from '../components/TraktLinkModal'
+import RommLinkModal from '../components/RommLinkModal'
 
 // Lecteurs IPTV proposés comme défaut de profil ('' = suit le réglage du device)
 const PLAYERS = [
@@ -43,6 +44,7 @@ export default function Profiles() {
   const [spotify, setSpotify] = useState<SpotifyStatus | null>(null)
   const [trakt, setTrakt] = useState<TraktStatus | null>(null)
   const [traktLink, setTraktLink] = useState<{ userId: number; name: string } | null>(null)
+  const [rommLink, setRommLink] = useState<{ userId: number; name: string } | null>(null)
   const [linking, setLinking] = useState<number | null>(null)
   const [devices, setDevices] = useState<Device[]>([])
 
@@ -50,6 +52,12 @@ export default function Profiles() {
   const loadSpotify = () => api.spotify.status().then(setSpotify).catch(() => setSpotify(null))
   const loadTrakt = () => api.trakt.auth.status().then(setTrakt).catch(() => setTrakt(null))
   useEffect(() => { load(); loadSpotify(); loadTrakt(); api.devices.list().then(setDevices).catch(() => {}) }, [])
+
+  const unlinkRomm = async (userId: number, name: string) => {
+    if (!confirm(`Dissocier le compte RomM de « ${name} » ?`)) return
+    try { await api.games.unlink(userId); load() }
+    catch (e: any) { alert(e.message || 'Échec') }
+  }
 
   const traktFor = (userId: number) => trakt?.accounts.find(a => a.user_id === userId) ?? null
   const unlinkTrakt = async (userId: number, name: string) => {
@@ -181,13 +189,24 @@ export default function Profiles() {
                 {u.has_nfc && <Nfc size={13} className="text-cyan-400" />}
                 {spotifyFor(u.id) && <Music2 size={13} className="text-green-400" />}
                 {traktFor(u.id) && <Clapperboard size={13} className="text-red-400" />}
+                {u.romm_username && <Gamepad2 size={13} className="text-violet-400" />}
               </div>
               <div className="text-xs text-zinc-500">
                 {u.is_admin ? 'Administrateur' : 'Membre'}{u.has_nfc ? ' · carte NFC' : ''}
                 {(() => { const a = spotifyFor(u.id); return a ? ` · Spotify : ${a.display_name ?? a.spotify_user_id}${a.product && a.product !== 'premium' ? ` (${a.product})` : ''}` : '' })()}
                 {(() => { const a = traktFor(u.id); return a ? ` · Trakt : ${a.name ?? a.username}` : '' })()}
+                {u.romm_username ? ` · RomM : ${u.romm_username}` : ''}
               </div>
             </div>
+            {u.romm_username ? (
+              <button onClick={() => unlinkRomm(u.id, u.name)} className="text-violet-400 hover:text-danger p-1.5 transition-colors" title={`Dissocier le compte RomM (${u.romm_username})`} aria-label={`Dissocier le compte RomM de ${u.name}`}>
+                <Gamepad2 size={15} />
+              </button>
+            ) : (
+              <button onClick={() => setRommLink({ userId: u.id, name: u.name })} className="text-muted hover:text-violet-400 p-1.5 transition-colors" title="Associer un compte RomM" aria-label={`Associer un compte RomM à ${u.name}`}>
+                <Gamepad2 size={15} />
+              </button>
+            )}
             {trakt?.app_configured && (
               traktFor(u.id) ? (
                 <button onClick={() => unlinkTrakt(u.id, u.name)} className="text-red-400 hover:text-red-300 p-1.5 transition-colors" title="Délier Trakt">
@@ -275,6 +294,15 @@ export default function Profiles() {
           </p>
         )}
       </div>
+
+      {rommLink && (
+        <RommLinkModal
+          userId={rommLink.userId}
+          name={rommLink.name}
+          onClose={() => setRommLink(null)}
+          onLinked={() => { setRommLink(null); load() }}
+        />
+      )}
 
       {traktLink && (
         <TraktLinkModal

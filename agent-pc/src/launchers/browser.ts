@@ -9,7 +9,12 @@ import type { LaunchResult } from '../types.js'
 export async function launchBrowser(url: string): Promise<LaunchResult> {
   try {
     const os = platform()
-    if (os === 'win32') {
+    if (os === 'win32' && (!/^https?:\/\//i.test(url) || url.includes('&'))) {
+      // Lien non web (frontstation://...) ou avec « & » : `cmd /c start` couperait l'URL au
+      // premier « & » (séparateur de commandes cmd). rundll32 ouvre l'URL sans shell, avec
+      // le gestionnaire de protocole enregistré dans Windows.
+      spawn('rundll32', ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+    } else if (os === 'win32') {
       // start "" "<url>" via cmd. Le "" est le titre de fenêtre (obligatoire si l'URL contient des espaces)
       spawn('cmd', ['/c', 'start', '""', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
     } else if (os === 'darwin') {

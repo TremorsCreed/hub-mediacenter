@@ -9,7 +9,7 @@ import { db } from '../db'
 // Volontairement hors requireAdmin : le bouton vit dans la sidebar, pas dans Admin.
 const router = Router()
 
-const KeySchema = z.enum(['discover', 'iptv', 'plex', 'launchbox'])
+const KeySchema = z.enum(['discover', 'iptv', 'plex', 'launchbox', 'games'])
 export type CatalogKey = z.infer<typeof KeySchema>
 
 async function readHidden(): Promise<CatalogKey[]> {

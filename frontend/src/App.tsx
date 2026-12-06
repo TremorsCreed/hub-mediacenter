@@ -15,6 +15,7 @@ import Discover from './pages/Discover'
 import Credentials from './pages/Credentials'
 import IptvCategories from './pages/IptvCategories'
 import Launchbox from './pages/Launchbox'
+import Games from './pages/Games'
 import Profiles from './pages/Profiles'
 import Playlists from './pages/Playlists'
 import PlaylistDetail from './pages/PlaylistDetail'
@@ -44,6 +45,7 @@ export default function App() {
         <Route path="catalog/iptv" element={<Iptv />} />
         <Route path="catalog/discover" element={<Discover />} />
         <Route path="catalog/launchbox" element={<Launchbox />} />
+        <Route path="catalog/games" element={<Games />} />
         <Route path="playlists" element={<Playlists />} />
         <Route path="playlists/import" element={<ImportPlaylist />} />
         <Route path="playlists/:id" element={<PlaylistDetail />} />

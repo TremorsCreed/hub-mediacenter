@@ -12,7 +12,7 @@ import { useAppMeta, appName, AppLogo } from '../lib/apps'
 import {
   Play, Pause, Square, Rewind, FastForward, Radio, Music, MonitorPlay,
   Volume2, VolumeX, Minus, Plus, ArrowRightLeft, SkipForward, X, PanelRight, PanelBottom,
-  ChevronUp, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Undo2, Home, Menu, Power, Gamepad2, PlugZap,
+  ChevronUp, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Undo2, Home, Menu, Power, Gamepad2, PlugZap, Loader2, Users,
 } from 'lucide-react'
 
 export type Dock = 'bottom' | 'right'
@@ -286,6 +286,60 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
           {device && <div className="text-[11px] text-zinc-400 truncate">sur {device.name}</div>}
         </div>
         {launch}{cancel}{RemoteBtn}{DockBtn}
+      </div>
+    )
+  }
+
+  // ── Partie FrontStation en cours ───────────────────────────────────────────
+  if (now?.game) {
+    const gm = now.game
+    const quitGame = async () => {
+      setBusy(true)
+      try { await api.games.quit(deviceId); flash("Demande d'arrêt envoyée", true) }
+      catch (e) { flash(`Arrêt impossible : ${(e as Error).message}`, false) }
+      finally { setBusy(false) }
+    }
+    const cover = now.thumb
+      ? <img src={now.thumb} alt="" className="h-full w-full object-cover" />
+      : <div className="h-full w-full flex items-center justify-center text-zinc-600"><Gamepad2 size={22} /></div>
+    const label = gm.state === 'starting' ? 'Lancement…' : 'En jeu'
+    const quitBtn = (
+      <button onClick={quitGame} disabled={busy}
+        className={`inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded border border-zinc-600 text-sm text-zinc-100 hover:border-red-500 hover:text-red-400 disabled:opacity-50 transition-colors ${isRight ? 'w-full' : 'shrink-0'}`}>
+        {busy ? <Loader2 size={15} className="animate-spin" /> : <Square size={14} fill="currentColor" />} Quitter la partie
+      </button>
+    )
+    const info = (
+      <>
+        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-violet-600/20 text-violet-300">
+          <Gamepad2 size={11} /> {label}
+        </span>
+        <div className="text-sm text-zinc-100 truncate font-medium mt-0.5">{now.title}</div>
+        <div className="text-[11px] text-zinc-400 truncate">
+          {[gm.platform, gm.joueur && `joueur ${gm.joueur}`, device && `sur ${device.name}`].filter(Boolean).join(' · ')}
+          {gm.host && <span className="inline-flex items-center gap-1 ml-1.5 text-violet-300"><Users size={11} /> à plusieurs</span>}
+        </div>
+      </>
+    )
+    if (isRight) return (
+      <aside className="w-full md:w-80 shrink-0 bg-zinc-900 border-l border-zinc-800 flex flex-col overflow-y-auto">
+        <div className="w-full aspect-[3/4] max-h-72 bg-zinc-800 shrink-0 overflow-hidden">{cover}</div>
+        <div className="p-4 space-y-4 flex-1">
+          <div>{info}</div>
+          {quitBtn}
+        </div>
+        <div className="flex items-center justify-center gap-1 p-2 border-t border-zinc-800">{RemoteBtn}{DockBtn}</div>
+        {toast && <Toast msg={toast.msg} ok={toast.ok} />}
+      </aside>
+    )
+    return (
+      <div className="shrink-0 min-h-20 bg-zinc-900 border-t border-zinc-800 flex items-center gap-3 px-3 md:px-4 py-2"
+        style={isMobile ? { paddingBottom: 'env(safe-area-inset-bottom)' } : undefined}>
+        <div className="relative h-14 w-11 md:w-14 shrink-0 rounded overflow-hidden bg-zinc-800 ring-1 ring-zinc-700/60">{cover}</div>
+        <div className="min-w-0 flex-1">{info}</div>
+        {quitBtn}
+        {!isMobile && <>{RemoteBtn}{DockBtn}</>}
+        {toast && <Toast msg={toast.msg} ok={toast.ok} />}
       </div>
     )
   }

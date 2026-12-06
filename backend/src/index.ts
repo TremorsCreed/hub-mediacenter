@@ -31,6 +31,8 @@ import settingsRouter from './routes/settings'
 import catalogsRouter from './routes/catalogs'
 import artworkRouter from './routes/artwork'
 import appsRouter from './routes/apps'
+import gamesRouter from './routes/games'
+import frontstationRouter from './routes/frontstation'
 import { attachUser, requireAdmin } from './auth'
 import { preloadAll as preloadIptvVod, hydrate as hydrateIptvCache, loadRefreshSetting as loadIptvRefreshSetting } from './iptvVodCache'
 import { backfillWorks } from './migrations/backfillWorks'
@@ -75,6 +77,8 @@ app.use('/api/control', controlRouter)
 app.use('/api/launchbox', launchboxRouter)
 app.use('/api/artwork', artworkRouter)
 app.use('/api/apps', appsRouter)
+app.use('/api/games', gamesRouter)
+app.use('/api/frontstation', frontstationRouter)
 
 app.get('/health', (_req, res) => res.json({ ok: true, ts: Date.now() }))
 app.get('/api/version', (_req, res) => res.json(BUILD))

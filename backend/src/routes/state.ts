@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db'
 import { isConnected, mediaStates, getPendingAutoplay, lastCatalog } from '../ws'
+import { getSession } from '../frontstation'
 import { isValidAdminToken } from '../auth'
 import { getXtreamCred, xtreamCall } from './iptv'
 import { normalizeTitle, findIptvVodMatch, getSeriesList } from '../iptvVodCache'
@@ -66,6 +67,19 @@ const router = Router()
 // la MediaSession (poussé par l'agent) en priorité, sinon le thumb persisté par
 // /play (cas Just Player/IPTV où la session n'expose pas de pochette).
 router.get('/now/:deviceId', async (req, res) => {
+  // Partie FrontStation en cours : prime sur tout (RetroArch ne publie pas de MediaSession).
+  const game = getSession(req.params.deviceId)
+  if (game) {
+    return res.json({
+      state: 'playing', app: 'frontstation', title: game.name || 'Partie en cours',
+      position: 0, duration: 0, seekable: false, updated_at: Date.now(),
+      thumb: game.cover_path ? `/api/games/cover?path=${encodeURIComponent(game.cover_path)}` : undefined,
+      game: {
+        req: game.req, state: game.state, joueur: game.joueur, rom_id: game.rom_id,
+        platform: game.platform, host: game.host, started_at: game.started_at,
+      },
+    })
+  }
   const m = mediaStates.get(req.params.deviceId)
   if (!m) {
     // Rien ne joue : si un autoplay est armé, on renvoie l'état « entre deux épisodes »

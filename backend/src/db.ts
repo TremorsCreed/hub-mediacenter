@@ -560,6 +560,18 @@ export async function initDb() {
     updated_at BIGINT
   )`)
 
+  // Compte RomM (bibliothèque de jeux) associé à un profil : pseudo RomM (sert de
+  // « joueur » dans le lien frontstation://) + jeton d'appareil obtenu par appairage
+  // par code. Le jeton ne sort jamais du backend.
+  await db.execute(`CREATE TABLE IF NOT EXISTS romm_accounts (
+    user_id INTEGER PRIMARY KEY,
+    romm_username TEXT NOT NULL,
+    access_token TEXT NOT NULL,
+    expires_at BIGINT,
+    created_at BIGINT NOT NULL DEFAULT 0,
+    updated_at BIGINT NOT NULL DEFAULT 0
+  )`)
+
   // Packages lançables installés sur chaque device (JSON), pour la rangée « Applications ».
   try { await db.execute('ALTER TABLE devices ADD COLUMN IF NOT EXISTS apps TEXT') } catch {}
 

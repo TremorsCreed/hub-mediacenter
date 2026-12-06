@@ -12,7 +12,7 @@ function safeParse(s: string): unknown { try { return JSON.parse(s) } catch { re
 // N'expose jamais le pin_hash, juste un booléen has_pin.
 router.get('/', async (_req, res) => {
   const { rows } = await db.execute(
-    "SELECT id, name, avatar_color, is_admin, (pin_hash IS NOT NULL) as has_pin, (nfc_token IS NOT NULL) as has_nfc, COALESCE(preferred_lang, 'FR') as preferred_lang, default_device_id, default_player, COALESCE(autoplay_next, 1) as autoplay_next, default_playlist_id, dashboard_prefs, created_at FROM users ORDER BY is_admin DESC, name"
+    "SELECT id, name, avatar_color, is_admin, (pin_hash IS NOT NULL) as has_pin, (nfc_token IS NOT NULL) as has_nfc, COALESCE(preferred_lang, 'FR') as preferred_lang, default_device_id, default_player, COALESCE(autoplay_next, 1) as autoplay_next, default_playlist_id, dashboard_prefs, created_at, (SELECT romm_username FROM romm_accounts WHERE romm_accounts.user_id = users.id) as romm_username FROM users ORDER BY is_admin DESC, name"
   )
   res.json(rows.map((r: any) => ({
     id: r.id,
@@ -27,6 +27,7 @@ router.get('/', async (_req, res) => {
     default_playlist_id: r.default_playlist_id ?? null,
     autoplay_next: !!r.autoplay_next,
     dashboard_prefs: r.dashboard_prefs ? safeParse(r.dashboard_prefs) : null,
+    romm_username: r.romm_username ?? null,
     created_at: r.created_at,
   })))
 })
@@ -199,6 +200,7 @@ router.delete('/:id', requireAdmin, async (req, res) => {
     const { rows: adm } = await db.execute('SELECT COUNT(*) as n FROM users WHERE is_admin = 1')
     if (Number((adm[0] as any).n) <= 1) return res.status(400).json({ error: 'Impossible : c\'est le dernier admin' })
   }
+  await db.execute({ sql: 'DELETE FROM romm_accounts WHERE user_id = ?', args: [id] })
   await db.execute({ sql: 'DELETE FROM users WHERE id = ?', args: [id] })
   res.json({ ok: true })
 })

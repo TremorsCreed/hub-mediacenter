@@ -32,7 +32,7 @@ function authHeaders(json = false): Record<string, string> {
 
 // Catalogues affichables dans la navigation. Garder en phase avec KeySchema
 // côté backend (routes/catalogs.ts) : une clé inconnue y est refusée.
-export type CatalogKey = 'discover' | 'iptv' | 'plex' | 'launchbox'
+export type CatalogKey = 'discover' | 'iptv' | 'plex' | 'launchbox' | 'games'
 
 // Événement local diffusé quand la liste des catalogues masqués change, pour que
 // la sidebar et le dashboard se resynchronisent sans recharger la page.
@@ -51,6 +51,7 @@ export interface User {
   autoplay_next: boolean             // autoplay de l'épisode suivant des séries
   default_playlist_id: number | null // playlist par défaut du profil (présélection à l'ajout)
   dashboard_prefs: DashboardPrefs | null  // perso du dashboard (rangées activées + ordre)
+  romm_username?: string | null      // pseudo du compte RomM associé (module Jeux)
   created_at: number
 }
 
@@ -473,6 +474,8 @@ export interface MediaNow {
   volume?: number    // volume courant 0-100 (stream MUSIC du device)
   muted?: boolean
   up_next?: { title: string; launches_at: number }  // présent pendant le compte à rebours
+  // Partie FrontStation en cours (bandeau « Quitter la partie »)
+  game?: { req: string; state: 'starting' | 'playing'; joueur: string; rom_id: number | null; platform: string; host: boolean; started_at: number }
   updated_at: number // ms epoch — pour extrapoler la position pendant la lecture
 }
 
@@ -778,6 +781,48 @@ export interface CompanionMatch {
   item?: PlaylistItemInput
 }
 
+
+// ── Module Jeux (RomM + FrontStation) ────────────────────────────────────────
+export interface GameAccount { linked: boolean; username?: string; expires_at?: number | null; expired?: boolean; romm_url?: string }
+export interface GamePairing {
+  id: string; user_id: number; status: 'pending' | 'ok' | 'expired' | 'denied' | 'error'
+  user_code: string; verification_url: string; expires_at: number; interval: number; username?: string; error?: string
+}
+export interface GamePlatform { id: number; slug: string; name: string; rom_count: number }
+export interface GameRom {
+  id: number; name: string; platform_id: number | null; platform_slug: string; platform_name: string
+  cover_small: string | null; cover_large: string | null; summary: string; last_played: string | null
+}
+export interface GameRomDetail extends GameRom {
+  genres: string[]; companies: string[]; player_count: string | number | null
+  first_release_date: number | string | null; regions: string[]; languages: string[]; size_bytes: number | null
+}
+export interface GameTarget { id: string; name: string; platform: string; online: boolean; supported: boolean; reason?: string }
+export type GameRequestState = 'sent' | 'starting' | 'playing' | 'ended' | 'error'
+export interface GameRequest {
+  req: string; device_id: string; rom_id: number; mode: 'solo' | 'host'; state: GameRequestState
+  name: string; platform: string; cover_path: string; message: string; minutes: number | null; updated_at: number
+}
+export const gameCoverUrl = (path: string | null | undefined) => path ? `/api/games/cover?path=${encodeURIComponent(path)}` : ''
+
+// Erreur d'API avec le code machine (not_linked, token_expired…) en plus du message.
+export class GameApiError extends Error { constructor(public code: string, message: string) { super(message) } }
+async function gget<T>(path: string): Promise<T> {
+  const r = await fetch(`${BASE}${path}`, { headers: authHeaders() })
+  return gjson<T>(r)
+}
+async function gsend<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const r = await fetch(`${BASE}${path}`, { method, headers: authHeaders(body !== undefined), body: body !== undefined ? JSON.stringify(body) : undefined })
+  return gjson<T>(r)
+}
+async function gjson<T>(r: Response): Promise<T> {
+  const text = await r.text()
+  let j: any = null
+  try { j = JSON.parse(text) } catch { /* corps non JSON */ }
+  if (!r.ok) throw new GameApiError(j?.error ?? `http_${r.status}`, j?.message ?? (typeof j?.error === 'string' ? j.error : (text || `HTTP ${r.status}`)))
+  return j as T
+}
+
 async function extractError(r: Response): Promise<Error> {
   const text = await r.text()
   try {
@@ -829,6 +874,26 @@ async function del<T>(path: string): Promise<T> {
 }
 
 export const api = {
+  games: {
+    account: () => gget<GameAccount>('/games/account'),
+    pair: (userId?: number) => gsend<GamePairing>('POST', '/games/account/pair', userId != null ? { user_id: userId } : {}),
+    pairStatus: (id: string) => gget<GamePairing>(`/games/account/pair/${encodeURIComponent(id)}`),
+    unlink: (userId: number) => gsend<{ ok: boolean }>('DELETE', `/games/account/${userId}`),
+    platforms: () => gget<GamePlatform[]>('/games/platforms'),
+    roms: (o: { platform_id?: number; q?: string; limit?: number; offset?: number }) => {
+      const p = new URLSearchParams()
+      if (o.platform_id != null) p.set('platform_id', String(o.platform_id))
+      if (o.q) p.set('q', o.q)
+      p.set('limit', String(o.limit ?? 48)); p.set('offset', String(o.offset ?? 0))
+      return gget<{ total: number; offset: number; limit: number; items: GameRom[] }>(`/games/roms?${p}`)
+    },
+    rom: (id: number) => gget<GameRomDetail>(`/games/roms/${id}`),
+    recent: () => gget<GameRom[]>('/games/recent'),
+    devices: () => gget<{ devices: GameTarget[]; default_device_id: string | null }>('/games/devices'),
+    play: (b: { device_id: string; rom_id: number; mode?: 'host' }) => gsend<{ req: string }>('POST', '/games/play', b),
+    request: (req: string) => gget<GameRequest>(`/games/requests/${encodeURIComponent(req)}`),
+    quit: (deviceId: string) => gsend<{ ok: boolean }>('POST', '/frontstation/quit', { device_id: deviceId }),
+  },
   devices: {
     list: () => get<Device[]>('/devices'),
     remove: (id: string) => del<{ ok: boolean }>(`/devices/${id}`),

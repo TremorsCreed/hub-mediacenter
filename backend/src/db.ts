@@ -567,6 +567,11 @@ export async function initDb() {
     try { await db.execute(`ALTER TABLE playback_progress ADD COLUMN IF NOT EXISTS ${c}`) } catch {}
   }
 
+  // Catalogues masqués dans la navigation (tableau JSON de clés : 'launchbox', 'plex'…).
+  // Réglage d'affichage global : le module reste branché côté backend, il disparaît
+  // juste de la sidebar et des accès rapides. Piloté par l'œil de la sidebar.
+  try { await db.execute("ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS hidden_catalogs TEXT") } catch {}
+
   // Trace du dernier push vers Trakt (pastille « déjà poussée » + lien vers la liste).
   try { await db.execute("ALTER TABLE playlists ADD COLUMN IF NOT EXISTS trakt_list_url TEXT") } catch {}
   try { await db.execute("ALTER TABLE playlists ADD COLUMN IF NOT EXISTS trakt_pushed_at BIGINT") } catch {}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, AppsPrefs, TraktDiscover, TraktDiscoverItem, CompanionInboxItem, Playlist, PlaylistItem, playbackTargets } from '../api'
+import { api, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, AppsPrefs, TraktDiscover, TraktDiscoverItem, CompanionInboxItem, Playlist, PlaylistItem, playbackTargets, CATALOGS_CHANGED, type CatalogKey } from '../api'
 import CompanionFicheCard from '../components/CompanionFicheCard'
 import Artwork from '../components/Artwork'
 import { ArtworkRef, ownArtworkUrl, useDominantColor, rgba } from '../lib/artwork'
@@ -65,11 +65,13 @@ function fmt(ms: number): string {
   return h > 0 ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`
 }
 
-const QUICK_TILES: { label: string; to: string; icon: typeof Tv; grad: string }[] = [
-  { label: 'IPTV', to: '/catalog/iptv', icon: Radio, grad: 'from-emerald-600/30 to-emerald-900/5' },
-  { label: 'Plex', to: '/catalog/plex', icon: Film, grad: 'from-amber-600/30 to-amber-900/5' },
-  { label: 'Jeux', to: '/catalog/launchbox', icon: Gamepad2, grad: 'from-cyan-600/30 to-cyan-900/5' },
-  { label: 'Découvrir', to: '/catalog/discover', icon: Compass, grad: 'from-violet-600/30 to-violet-900/5' },
+// `catalog` relie la tuile à un catalogue de la sidebar : désactivé là-bas (œil),
+// l'accès rapide disparaît aussi. Les tuiles sans clé (Playlists) restent toujours là.
+const QUICK_TILES: { label: string; to: string; icon: typeof Tv; grad: string; catalog?: CatalogKey }[] = [
+  { label: 'IPTV', to: '/catalog/iptv', icon: Radio, grad: 'from-emerald-600/30 to-emerald-900/5', catalog: 'iptv' },
+  { label: 'Plex', to: '/catalog/plex', icon: Film, grad: 'from-amber-600/30 to-amber-900/5', catalog: 'plex' },
+  { label: 'Jeux', to: '/catalog/launchbox', icon: Gamepad2, grad: 'from-cyan-600/30 to-cyan-900/5', catalog: 'launchbox' },
+  { label: 'Découvrir', to: '/catalog/discover', icon: Compass, grad: 'from-violet-600/30 to-violet-900/5', catalog: 'discover' },
   { label: 'Playlists', to: '/playlists', icon: ListMusic, grad: 'from-rose-600/30 to-rose-900/5' },
 ]
 
@@ -184,6 +186,16 @@ export default function UserDashboard() {
   // repli généré est une image comme une autre, donc le hero reste coloré sans visuel).
   const [heroImg, setHeroImg] = useState<string>()
   const heroTint = useDominantColor(heroImg)
+  // Catalogues désactivés depuis la sidebar : leurs accès rapides sautent aussi.
+  const [hiddenCatalogs, setHiddenCatalogs] = useState<CatalogKey[]>([])
+  const quickTiles = QUICK_TILES.filter(t => !t.catalog || !hiddenCatalogs.includes(t.catalog))
+
+  useEffect(() => {
+    const load = () => api.catalogs.hidden().then(r => setHiddenCatalogs(r.hidden)).catch(() => {})
+    load()
+    window.addEventListener(CATALOGS_CHANGED, load)
+    return () => window.removeEventListener(CATALOGS_CHANGED, load)
+  }, [])
 
   useEffect(() => { api.devices.list().then(all => { const ds = playbackTargets(all); setDevices(ds); reconcile(ds) }).catch(() => {}) }, [])
   // Rafraîchit « Reprendre »/« On Deck » au montage, au retour sur l'onglet et
@@ -739,7 +751,7 @@ export default function UserDashboard() {
                 <h2 className="text-sm font-medium uppercase tracking-widest text-zinc-400">{RAIL_META.quick.label}</h2>
               </div>
               <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
-                {QUICK_TILES.map(t => (
+                {quickTiles.map(t => (
                   <button key={t.to} onClick={() => navigate(t.to)}
                     className={`hover-pop relative h-24 rounded-xl border border-zinc-800 bg-gradient-to-br ${t.grad} hover:border-amber-500/50 flex flex-col items-start justify-end p-3 text-left group`}>
                     <t.icon size={22} className="absolute top-3 right-3 text-white/70 group-hover:text-white transition-colors" />

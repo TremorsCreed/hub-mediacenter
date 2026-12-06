@@ -30,6 +30,14 @@ function authHeaders(json = false): Record<string, string> {
   return h
 }
 
+// Catalogues affichables dans la navigation. Garder en phase avec KeySchema
+// côté backend (routes/catalogs.ts) : une clé inconnue y est refusée.
+export type CatalogKey = 'discover' | 'iptv' | 'plex' | 'launchbox'
+
+// Événement local diffusé quand la liste des catalogues masqués change, pour que
+// la sidebar et le dashboard se resynchronisent sans recharger la page.
+export const CATALOGS_CHANGED = 'hub:catalogs-changed'
+
 export interface User {
   id: number
   name: string
@@ -1077,5 +1085,12 @@ export const api = {
     get: () => get<{ iptv_refresh_hours: number }>('/settings'),
     update: (iptv_refresh_hours: number) =>
       put<{ ok: boolean; iptv_refresh_hours: number }>('/settings', { iptv_refresh_hours }),
-  }
+  },
+  // Visibilité des catalogues dans la navigation (réglage global, tous profils).
+  // Masquer ne débranche pas le module : la route reste joignable en direct.
+  catalogs: {
+    hidden: () => get<{ hidden: CatalogKey[] }>('/catalogs/hidden'),
+    setHidden: (hidden: CatalogKey[]) =>
+      put<{ ok: boolean; hidden: CatalogKey[] }>('/catalogs/hidden', { hidden }),
+  },
 }

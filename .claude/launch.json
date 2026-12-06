@@ -6,6 +6,16 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "frontend", "run", "dev"],
       "port": 5173
+    },
+    {
+      "name": "hub-frontend-deployed-api",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-Command",
+        "$env:HUB_API='http://192.168.1.15:8020'; npm --prefix frontend run dev"
+      ],
+      "port": 5173
     }
   ]
 }

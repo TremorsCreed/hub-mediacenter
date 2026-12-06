@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { Library, History, Film, Radio, Compass, Gamepad2, ChevronLeft, ChevronRight, ShieldCheck, Home, ListVideo, Sparkles, Menu } from 'lucide-react'
-import { api } from '../api'
+import { Library, History, Film, Radio, Compass, Gamepad2, ChevronLeft, ChevronRight, ShieldCheck, Home, ListVideo, Sparkles, Menu, Eye, EyeOff } from 'lucide-react'
+import { api, CATALOGS_CHANGED, type CatalogKey } from '../api'
 import { useUser, initials } from '../UserContext'
 import { usePersistedState } from '../usePersistedState'
 import { useIsMobile } from '../useMediaQuery'
@@ -11,9 +11,24 @@ import RemoteScreen from './RemoteScreen'
 // Horodatage de build compact (UTC) : "MM-DD HH:mm" depuis un ISO.
 const fmtBuild = (iso?: string) => (iso ? iso.slice(5, 16).replace('T', ' ') : '…')
 
+// Catalogues de la sidebar, dans l'ordre d'affichage. `module` est la clé de l'état
+// `modules` qui dit si la source répond (credentials posées, plateformes trouvées…) :
+// un catalogue absent n'apparaît pas, un catalogue masqué apparaît seulement en mode
+// gestion. Ajouter un catalogue = une ligne ici + la clé dans api.ts/routes/catalogs.ts.
+const CATALOGS: { key: CatalogKey; label: string; to: string; icon: typeof Compass }[] = [
+  { key: 'discover', label: 'Discover', to: '/catalog/discover', icon: Compass },
+  { key: 'iptv', label: 'IPTV', to: '/catalog/iptv', icon: Radio },
+  { key: 'plex', label: 'Plex', to: '/catalog/plex', icon: Film },
+  { key: 'launchbox', label: 'LaunchBox', to: '/catalog/launchbox', icon: Gamepad2 },
+]
+
 export default function Layout() {
   const [modules, setModules] = useState<{ plex: boolean; iptv: boolean; discover: boolean; launchbox: boolean }>({ plex: false, iptv: false, discover: false, launchbox: false })
   const [inboxCount, setInboxCount] = useState(0)
+  // Catalogues masqués (réglage global) + mode gestion qui révèle les masqués et
+  // épingle les yeux (indispensable sur mobile, où il n'y a pas de survol).
+  const [hiddenCatalogs, setHiddenCatalogs] = useState<CatalogKey[]>([])
+  const [manageCatalogs, setManageCatalogs] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [dock, setDock] = usePersistedState<Dock>('hub.nowplaying.dock', 'bottom')
@@ -57,6 +72,34 @@ export default function Layout() {
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [refreshModules])
+
+  // Catalogues masqués : lus au montage puis à chaque changement (même onglet).
+  const refreshHiddenCatalogs = useCallback(() => {
+    api.catalogs.hidden()
+      .then(r => setHiddenCatalogs(r.hidden))
+      .catch(() => { /* backend pas encore à jour : tout reste visible */ })
+  }, [])
+  useEffect(() => { refreshHiddenCatalogs() }, [refreshHiddenCatalogs])
+  useEffect(() => {
+    const onChanged = () => refreshHiddenCatalogs()
+    window.addEventListener(CATALOGS_CHANGED, onChanged)
+    return () => window.removeEventListener(CATALOGS_CHANGED, onChanged)
+  }, [refreshHiddenCatalogs])
+  // Plus rien de masqué : le bouton de gestion disparaît, on sort du mode pour ne
+  // pas laisser les yeux épinglés sans moyen de les replier.
+  useEffect(() => { if (hiddenCatalogs.length === 0) setManageCatalogs(false) }, [hiddenCatalogs])
+
+  // Masquer / réafficher un catalogue. Optimiste : la sidebar réagit tout de suite,
+  // et on revient à l'état du serveur si le PUT échoue.
+  const toggleCatalog = useCallback((key: CatalogKey) => {
+    setHiddenCatalogs(prev => {
+      const next = prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
+      api.catalogs.setHidden(next)
+        .then(() => window.dispatchEvent(new Event(CATALOGS_CHANGED)))
+        .catch(() => setHiddenCatalogs(prev)) // PUT refusé/backend absent : on remet l'état connu
+      return next
+    })
+  }, [])
 
   // Badge Découvertes : nombre d'items 'pending' dans la boîte de réception.
   const refreshInbox = useCallback(() => {
@@ -134,33 +177,48 @@ export default function Layout() {
             : <div className="flex items-center gap-3 px-5 pt-3 pb-1 text-[10px] uppercase tracking-widest text-zinc-600 font-medium">
                 <Library size={11} strokeWidth={2} />
                 Catalog
+                {hiddenCatalogs.length > 0 && (
+                  <button
+                    onClick={() => setManageCatalogs(v => !v)}
+                    title={manageCatalogs ? 'Masquer les catalogues désactivés' : `${hiddenCatalogs.length} catalogue(s) désactivé(s) — afficher pour réactiver`}
+                    aria-pressed={manageCatalogs}
+                    className={`ml-auto -mr-1 px-1 py-0.5 rounded flex items-center gap-1 transition-colors ${
+                      manageCatalogs ? 'text-zinc-300 bg-zinc-800' : 'text-zinc-600 hover:text-zinc-300 hover:bg-zinc-800/60'
+                    }`}
+                  >
+                    <EyeOff size={11} strokeWidth={2} />
+                    <span className="text-[10px] leading-none">{hiddenCatalogs.length}</span>
+                  </button>
+                )}
               </div>
           }
 
-          {modules.discover && (
-            <NavLink to="/catalog/discover" title={showCollapsed ? 'Discover' : undefined} className={subLinkClass}>
-              <Compass size={showCollapsed ? 15 : 12} strokeWidth={1.8} />
-              {!showCollapsed && 'Discover'}
-            </NavLink>
-          )}
-          {modules.iptv && (
-            <NavLink to="/catalog/iptv" title={showCollapsed ? 'IPTV' : undefined} className={subLinkClass}>
-              <Radio size={showCollapsed ? 15 : 12} strokeWidth={1.8} />
-              {!showCollapsed && 'IPTV'}
-            </NavLink>
-          )}
-          {modules.plex && (
-            <NavLink to="/catalog/plex" title={showCollapsed ? 'Plex' : undefined} className={subLinkClass}>
-              <Film size={showCollapsed ? 15 : 12} strokeWidth={1.8} />
-              {!showCollapsed && 'Plex'}
-            </NavLink>
-          )}
-          {modules.launchbox && (
-            <NavLink to="/catalog/launchbox" title={showCollapsed ? 'LaunchBox' : undefined} className={subLinkClass}>
-              <Gamepad2 size={showCollapsed ? 15 : 12} strokeWidth={1.8} />
-              {!showCollapsed && 'LaunchBox'}
-            </NavLink>
-          )}
+          {CATALOGS.map(({ key, label, to, icon: Icon }) => {
+            if (!modules[key]) return null
+            const isHidden = hiddenCatalogs.includes(key)
+            // Un catalogue masqué ne réapparaît qu'en mode gestion, et seulement en
+            // sidebar étendue (réduite, il n'y a pas la place pour l'œil).
+            if (isHidden && (!manageCatalogs || showCollapsed)) return null
+            return (
+              <div key={key} className={`relative group ${isHidden ? 'opacity-50' : ''}`}>
+                <NavLink to={to} title={showCollapsed ? label : undefined} className={subLinkClass}>
+                  <Icon size={showCollapsed ? 15 : 12} strokeWidth={1.8} />
+                  {!showCollapsed && label}
+                </NavLink>
+                {!showCollapsed && (
+                  <button
+                    onClick={() => toggleCatalog(key)}
+                    title={isHidden ? `Réactiver ${label}` : `Désactiver ${label}`}
+                    aria-label={isHidden ? `Réactiver le catalogue ${label}` : `Désactiver le catalogue ${label}`}
+                    className={`absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 md:p-1 rounded text-zinc-500 hover:text-zinc-100 hover:bg-zinc-700/70 transition
+                      ${manageCatalogs || isHidden ? '' : 'md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100'}`}
+                  >
+                    {isHidden ? <Eye size={13} strokeWidth={1.8} /> : <EyeOff size={13} strokeWidth={1.8} />}
+                  </button>
+                )}
+              </div>
+            )
+          })}
 
           <div className="h-3" />
 

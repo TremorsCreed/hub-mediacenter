@@ -28,6 +28,7 @@ import spotifyRouter from './routes/spotify'
 import companionRouter from './routes/companion'
 import llmRouter from './routes/llm'
 import settingsRouter from './routes/settings'
+import catalogsRouter from './routes/catalogs'
 import artworkRouter from './routes/artwork'
 import appsRouter from './routes/apps'
 import { attachUser, requireAdmin } from './auth'
@@ -60,6 +61,7 @@ app.use('/api/spotify', spotifyRouter)
 app.use('/api/companion', companionRouter)
 app.use('/api/llm', requireAdmin, llmRouter)
 app.use('/api/settings', requireAdmin, settingsRouter)
+app.use('/api/catalogs', catalogsRouter)
 app.use('/api/devices/:id/config', requireAdmin, configRouter)
 app.use('/api/devices', devicesRouter)
 app.use('/api/discover', discoverRouter)

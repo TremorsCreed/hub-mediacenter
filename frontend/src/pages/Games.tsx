@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
   Gamepad2, Joystick, Search, Play, Loader2, AlertCircle, Library, ChevronLeft, ChevronRight, ChevronDown,
   X, MonitorPlay, Users, Square, Check, Link2, History,
@@ -17,28 +17,57 @@ import Toast from '../components/Toast'
 const PAGE_SIZE = 48
 
 // ── Jaquette avec repli ──────────────────────────────────────────────────────
-function Cover({ path, alt, className = '' }: { path: string | null; alt: string; className?: string }) {
+// Cadrage repris de FrontStation (lui-même calqué sur la galerie de RomM) : hauteur fixe,
+// largeur = hauteur x proportions réelles de l'image, mesurées au chargement (l'API ne donne
+// pas les dimensions). Rien n'est rogné : une boîte SNES reste en paysage, un boîtier DS
+// reste presque carré.
+const DEFAULT_RATIO = 2 / 3
+const clampRatio = (r: number) => Math.min(1.8, Math.max(0.5, r))
+const ratioCache = new Map<string, number>()
+
+function useCoverRatio(path: string | null) {
+  const [ratio, setRatio] = useState(() => (path && ratioCache.get(path)) || DEFAULT_RATIO)
+  useEffect(() => { setRatio((path && ratioCache.get(path)) || DEFAULT_RATIO) }, [path])
+  const onLoad = (e: SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth: w, naturalHeight: h } = e.currentTarget
+    if (!path || !w || !h) return
+    const r = clampRatio(w / h)
+    ratioCache.set(path, r)
+    setRatio(r)
+  }
+  return { ratio, onLoad }
+}
+
+function Cover({ path, alt, className = '', onLoad }: {
+  path: string | null; alt: string; className?: string; onLoad?: (e: SyntheticEvent<HTMLImageElement>) => void
+}) {
   const [err, setErr] = useState(false)
   if (!path || err) {
     return <div className={`flex items-center justify-center bg-surface-2 text-zinc-600 ${className}`}><Gamepad2 size={32} /></div>
   }
-  return <img src={gameCoverUrl(path)} alt={alt} loading="lazy" onError={() => setErr(true)} className={`object-cover ${className}`} />
+  return <img src={gameCoverUrl(path)} alt={alt} loading="lazy" onLoad={onLoad} onError={() => setErr(true)} className={`object-contain ${className}`} />
 }
 
-function GameCard({ game, onOpen }: { game: GameRom; onOpen: (g: GameRom) => void }) {
+// Tuile : la jaquette à ses proportions, le titre dessous. La hauteur vient de la classe
+// (h-40, h-48...), la largeur suit les proportions de la jaquette.
+function GameCard({ game, onOpen, heightClass = 'h-44 md:h-52' }: { game: GameRom; onOpen: (g: GameRom) => void; heightClass?: string }) {
+  const { ratio, onLoad } = useCoverRatio(game.cover_small)
   return (
     <button
       onClick={() => onOpen(game)}
-      className="group w-full flex flex-col bg-surface border border-border rounded-lg overflow-hidden hover:border-accent/60 transition active:scale-[0.97] text-left"
+      title={game.name}
+      className="group shrink-0 flex flex-col text-left transition active:scale-[0.97]"
     >
-      <div className="relative w-full aspect-[3/4] bg-surface-2 shrink-0">
-        <Cover path={game.cover_small} alt="" className="w-full h-full" />
+      <div className={`relative ${heightClass} rounded-lg overflow-hidden bg-surface-2 ring-1 ring-border group-hover:ring-accent/70 group-focus-visible:ring-2 group-focus-visible:ring-accent transition-[width,box-shadow]`}
+        style={{ aspectRatio: ratio }}>
+        <Cover path={game.cover_small} alt="" className="w-full h-full" onLoad={onLoad} />
         <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
           <Play size={28} className="text-white fill-white" />
         </div>
       </div>
-      <div className="p-2 min-w-0">
-        <p className="text-xs font-medium text-zinc-200 line-clamp-2 leading-tight">{game.name}</p>
+      {/* Largeur 0 + min-w-full : le titre prend la largeur de la jaquette sans l'élargir. */}
+      <div className="w-0 min-w-full pt-1.5">
+        <p className="text-xs font-medium text-zinc-200 truncate leading-tight">{game.name}</p>
         <p className="text-[10px] text-muted truncate mt-0.5">{game.platform_name}</p>
       </div>
     </button>
@@ -160,8 +189,10 @@ function GameDetail({ game, onClose, onAccountError }: { game: GameRom; onClose:
         <button onClick={onClose} aria-label="Fermer" className="absolute top-2 right-2 z-10 w-11 h-11 flex items-center justify-center text-muted hover:text-white"><X size={20} /></button>
 
         <div className="flex flex-col sm:flex-row gap-4 p-4 sm:p-5">
-          <div className="w-32 sm:w-44 shrink-0 mx-auto sm:mx-0 aspect-[3/4] rounded-lg overflow-hidden bg-surface-2 ring-1 ring-border">
-            <Cover path={g.cover_large ?? g.cover_small} alt={game.name} className="w-full h-full" />
+          {/* Jaquette entière, à ses proportions, dans un cadre de 176 x 240 px au plus. */}
+          <div className="shrink-0 mx-auto sm:mx-0 flex items-start justify-center sm:w-44">
+            <Cover path={g.cover_large ?? g.cover_small} alt={game.name}
+              className="max-w-[176px] max-h-[240px] w-auto h-auto rounded-lg ring-1 ring-border bg-surface-2" />
           </div>
           <div className="min-w-0 flex-1 space-y-3">
             <div className="pr-8">
@@ -444,10 +475,10 @@ export default function Games() {
             <section aria-label="Derniers joués">
               <h2 className="flex items-center gap-1.5 text-xs uppercase tracking-widest text-muted mb-2"><History size={13} /> Derniers joués</h2>
               {recent === null ? (
-                <div className="flex gap-3 overflow-hidden">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="w-28 shrink-0 aspect-[3/4] rounded bg-surface-2 animate-pulse" />)}</div>
+                <div className="flex gap-3 overflow-hidden">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-36 md:h-40 shrink-0 aspect-[2/3] rounded-lg bg-surface-2 animate-pulse" />)}</div>
               ) : (
-                <div className="flex gap-3 overflow-x-auto pb-2 -mx-1 px-1">
-                  {recent.map(g => <div key={g.id} className="w-28 shrink-0"><GameCard game={g} onOpen={setOpened} /></div>)}
+                <div className="flex items-start gap-3 overflow-x-auto pb-2 -mx-1 px-1">
+                  {recent.map(g => <GameCard key={g.id} game={g} onOpen={setOpened} heightClass="h-36 md:h-40" />)}
                 </div>
               )}
             </section>
@@ -457,7 +488,7 @@ export default function Games() {
             {(!debouncedQ && recent && recent.length > 0) && <h2 className="text-xs uppercase tracking-widest text-muted mb-2">{current?.name ?? 'Tous les jeux'}</h2>}
             {loading && items.length === 0 && <PosterSkeletons count={18} />}
             {items.length > 0 && (
-              <div className={`grid gap-3 ${loading ? 'opacity-60' : ''}`} style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))' }}>
+              <div className={`flex flex-wrap items-start gap-x-3 gap-y-4 ${loading ? 'opacity-60' : ''}`}>
                 {items.map(g => <GameCard key={g.id} game={g} onOpen={setOpened} />)}
               </div>
             )}

@@ -594,10 +594,6 @@ export default function PlaylistDetail() {
       {/* Barre device : le conseil de drag passe sur sa propre ligne (basis-full) pour
           ne pas se faire écraser en colonne étroite (panneau ancré à droite). */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <select value={deviceId} onChange={e => setDeviceId(e.target.value)} className="bg-zinc-900 border border-zinc-800 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-600 shrink-0">
-          <option value="">— device —</option>
-          {devices.map(d => <option key={d.id} value={d.id} disabled={!d.ws_connected}>{d.name} {d.ws_connected ? '' : '(offline)'}</option>)}
-        </select>
         {canEdit && <span className="basis-full text-[11px] text-zinc-600">Appui long (~1s) pour déplacer une ligne ou une saison entière. Clique une saison pour la déplier.</span>}
       </div>
 

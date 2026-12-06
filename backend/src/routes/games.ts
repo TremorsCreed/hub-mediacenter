@@ -99,13 +99,20 @@ router.get('/platforms', async (req, res) => {
   try {
     const list = await rommGet(uid, '/api/platforms')
     const arr: any[] = Array.isArray(list) ? list : []
-    res.json(arr
+    const out = arr
       .filter(p => Number(p.rom_count) > 0)
       .map(p => ({
-        id: Number(p.id), slug: str(p.slug),
-        name: str(p.display_name) || str(p.custom_name) || str(p.name),
+        id: Number(p.id), slug: str(p.slug), fs_slug: str(p.fs_slug),
+        name: str(p.custom_name) || str(p.display_name) || str(p.name),
         rom_count: Number(p.rom_count) || 0,
       }))
+    // Plusieurs consoles au même nom (Arcade CPS1, CPS2, CPS3) : on les distingue par leur
+    // dossier dans RomM, comme FrontStation.
+    const seen = new Map<string, number>()
+    for (const p of out) seen.set(p.name, (seen.get(p.name) ?? 0) + 1)
+    for (const p of out) if ((seen.get(p.name) ?? 0) > 1 && p.fs_slug) p.name = `${p.name} ${p.fs_slug.toUpperCase()}`
+    res.json(out
+      .map(({ fs_slug: _f, ...p }) => p)
       .sort((a, b) => a.name.localeCompare(b.name, 'fr')))
   } catch (e) { sendError(res, e) }
 })

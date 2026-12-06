@@ -415,18 +415,6 @@ export default function Iptv() {
             {creds.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
 
-          <select
-            className="bg-zinc-900 border border-zinc-800 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-600"
-            value={deviceId}
-            onChange={e => setDeviceId(e.target.value)}
-          >
-            <option value="">— device —</option>
-            {devices.map(d => (
-              <option key={d.id} value={d.id} disabled={!d.ws_connected}>
-                {d.name} {d.ws_connected ? '' : '(offline)'}
-              </option>
-            ))}
-          </select>
 
           {/* Tri (serveur : la liste est paginée) */}
           <select

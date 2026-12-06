@@ -68,13 +68,6 @@ export default function History() {
       <div className="flex items-center gap-3 flex-wrap">
         <h1 className="text-2xl font-bold tracking-tight mr-auto">Historique</h1>
 
-        <select
-          className="bg-zinc-900 border border-zinc-800 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-600"
-          value={deviceId} onChange={e => setDeviceId(e.target.value)}
-        >
-          <option value="">— device —</option>
-          {devices.map(d => <option key={d.id} value={d.id} disabled={!d.ws_connected}>{d.name} {d.ws_connected ? '' : '(offline)'}</option>)}
-        </select>
 
         {adminUnlocked && (
           <select

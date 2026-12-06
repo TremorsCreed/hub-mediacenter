@@ -5,6 +5,7 @@ import { usePersistedState } from '../usePersistedState'
 import { useIsMobile } from '../useMediaQuery'
 import { launchRemote, canRemote } from '../remote'
 import Toast from './Toast'
+import DeviceSwitcher from './DeviceSwitcher'
 import AddToPlaylist from './AddToPlaylist'
 import Artwork from './Artwork'
 import { ArtworkRef, ownArtworkUrl, fallbackArtworkUrl } from '../lib/artwork'
@@ -148,6 +149,10 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
     </button>
   ) : null
 
+  // Sélecteur du lecteur : la référence pour tout le Hub (les pages n'en ont plus).
+  const switcher = <DeviceSwitcher devices={devices} placement={isRight ? 'down' : 'up'} full={isRight} />
+  const switcherHeader = <div className="p-2 border-b border-zinc-800 shrink-0">{switcher}</div>
+
   const DockBtn = (
     <button onClick={onToggleDock} title={isRight ? 'Ancrer la barre en bas' : 'Ancrer le panneau à droite'}
       className="inline-flex items-center justify-center min-w-11 min-h-11 rounded text-zinc-500 hover:text-amber-400 transition-colors">
@@ -224,12 +229,13 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
   if (!hasMedia) {
     if (isRight) return (
       <aside className="w-full md:w-80 shrink-0 bg-zinc-900 border-l border-zinc-800 flex flex-col overflow-y-auto">
+        {switcherHeader}
         <div className="flex flex-col items-center gap-2 p-6 pb-2">
           {deviceOffline
             ? <>
                 <PlugZap size={28} className="text-amber-500/70" />
                 <div className="text-sm text-center text-amber-400">{device?.name} est hors ligne</div>
-                <div className="text-[11px] text-center text-zinc-500">Choisis un autre lecteur dans le sélecteur de device, ou rallume celui-ci.</div>
+                <div className="text-[11px] text-center text-zinc-500">Choisis un autre lecteur ci-dessus, ou rallume celui-ci.</div>
               </>
             : <>
                 <Music size={28} className="text-zinc-600" />
@@ -245,14 +251,14 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
         {deviceOffline
           ? <>
               <PlugZap size={16} className="text-amber-500/70" />
-              <div className="text-sm text-amber-400 flex-1">{device?.name} est hors ligne — choisis un autre lecteur.</div>
+              <div className="text-sm text-amber-400 flex-1 truncate">Lecteur hors ligne</div>
             </>
           : <>
               <Music size={16} className="text-zinc-600" />
-              <div className="text-sm text-zinc-500 flex-1">Rien en lecture{device ? ` sur ${device.name}` : ''}</div>
+              <div className="text-sm text-zinc-500 flex-1 truncate">Rien en lecture</div>
             </>}
-        {!deviceOffline && <div className="w-44 shrink-0">{volumeControls}</div>}
-        {RemoteBtn}{DockBtn}
+        {!deviceOffline && <div className="w-44 shrink-0 hidden sm:block">{volumeControls}</div>}
+        {switcher}{RemoteBtn}{DockBtn}
       </div>
     )
   }
@@ -268,6 +274,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
       <X size={15} /> Annuler</button>
     if (isRight) return (
       <aside className="w-full md:w-80 shrink-0 bg-zinc-900 border-l border-amber-500/40 flex flex-col">
+        {switcherHeader}
         <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
           <div className="flex items-center justify-center h-16 w-16 rounded-full bg-amber-500/15 text-amber-400"><SkipForward size={26} /></div>
           <div className="text-[11px] uppercase tracking-wider text-amber-400 font-semibold">À suivre · dans {secs}s</div>
@@ -285,7 +292,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
           <div className="text-sm text-zinc-100 truncate font-medium">{now.up_next.title}</div>
           {device && <div className="text-[11px] text-zinc-400 truncate">sur {device.name}</div>}
         </div>
-        {launch}{cancel}{RemoteBtn}{DockBtn}
+        {launch}{cancel}{switcher}{RemoteBtn}{DockBtn}
       </div>
     )
   }
@@ -323,6 +330,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
     )
     if (isRight) return (
       <aside className="w-full md:w-80 shrink-0 bg-zinc-900 border-l border-zinc-800 flex flex-col overflow-y-auto">
+        {switcherHeader}
         <div className="w-full aspect-[3/4] max-h-72 bg-zinc-800 shrink-0 overflow-hidden">{cover}</div>
         <div className="p-4 space-y-4 flex-1">
           <div>{info}</div>
@@ -338,7 +346,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
         <div className="relative h-14 w-11 md:w-14 shrink-0 rounded overflow-hidden bg-zinc-800 ring-1 ring-zinc-700/60">{cover}</div>
         <div className="min-w-0 flex-1">{info}</div>
         {quitBtn}
-        {!isMobile && <>{RemoteBtn}{DockBtn}</>}
+        {!isMobile && <>{switcher}{RemoteBtn}{DockBtn}</>}
         {toast && <Toast msg={toast.msg} ok={toast.ok} />}
       </div>
     )
@@ -486,6 +494,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
           </button>
           <span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${appStyle.cls}`}>{appLogo}{appStyle.label}</span>
           <div className="flex-1" />
+          {switcher}
         </div>
 
         {/* Jaquette + titre */}
@@ -560,6 +569,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
   if (isRight) {
     return (
       <aside className="w-full md:w-80 shrink-0 bg-zinc-900 border-l border-zinc-800 flex flex-col overflow-y-auto">
+        {switcherHeader}
         <div className="relative w-full aspect-video bg-zinc-800 shrink-0">
           <Artwork {...artRef} variant="backdrop" className="w-full h-full object-cover" />
           <div className="absolute inset-0 bg-gradient-to-t from-zinc-900 via-transparent to-transparent" />
@@ -657,6 +667,7 @@ export default function NowPlayingBar({ dock, onToggleDock }: Props) {
 
       {volume}
       {transferControl}
+      {switcher}
       {RemoteBtn}{DockBtn}
       {toast && <Toast msg={toast.msg} ok={toast.ok} />}
     </div>

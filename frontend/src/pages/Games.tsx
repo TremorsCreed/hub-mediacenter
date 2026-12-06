@@ -8,6 +8,7 @@ import {
 } from '../api'
 import { useUser } from '../UserContext'
 import { usePersistedState } from '../usePersistedState'
+import { useCurrentDeviceId } from '../usePersistentDevice'
 import { useModalA11y } from '../useModalA11y'
 import { PosterSkeletons } from '../components/Skeleton'
 import MobileSheet from '../components/MobileSheet'
@@ -142,7 +143,8 @@ function GameDetail({ game, onClose, onAccountError }: { game: GameRom; onClose:
   const ref = useModalA11y(true, onClose)
   const [detail, setDetail] = useState<GameRomDetail | null>(null)
   const [targets, setTargets] = useState<GameTarget[] | null>(null)
-  const [deviceId, setDeviceId] = usePersistedState<string>('hub.games.device', '')
+  // Lecteur choisi dans la barre « lecture en cours », la référence pour tout le Hub.
+  const deviceId = useCurrentDeviceId()
   const [host, setHost] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -151,14 +153,8 @@ function GameDetail({ game, onClose, onAccountError }: { game: GameRom; onClose:
   useEffect(() => {
     let alive = true
     api.games.rom(game.id).then(d => { if (alive) setDetail(d) }).catch(e => { if (alive) onAccountError(e) })
-    api.games.devices().then(({ devices, default_device_id }) => {
-      if (!alive) return
-      setTargets(devices)
-      // Défaut : appareil du profil, sinon dernier choix, s'ils sont utilisables.
-      const ok = (id: string | null | undefined) => !!id && devices.some(d => d.id === id && d.supported && d.online)
-      if (ok(default_device_id)) setDeviceId(default_device_id!)
-      else if (!ok(deviceId)) setDeviceId(devices.find(d => d.supported && d.online)?.id ?? '')
-    }).catch(() => { if (alive) setTargets([]) })
+    api.games.devices().then(({ devices }) => { if (alive) setTargets(devices) })
+      .catch(() => { if (alive) setTargets([]) })
     return () => { alive = false }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game.id])
@@ -217,34 +213,23 @@ function GameDetail({ game, onClose, onAccountError }: { game: GameRom; onClose:
             </>
           ) : (
             <>
-              <fieldset>
-                <legend className="text-[11px] uppercase tracking-widest text-muted mb-2">Jouer sur</legend>
+              <div className="flex items-center gap-2 min-h-11 text-sm">
+                <MonitorPlay size={15} className="shrink-0 text-muted" />
                 {targets === null ? (
-                  <div className="h-11 rounded bg-surface-2 animate-pulse" />
-                ) : targets.length === 0 ? (
-                  <p className="text-sm text-muted">Aucun appareil trouvé.</p>
+                  <span className="h-4 w-40 rounded bg-surface-2 animate-pulse" />
+                ) : chosen ? (
+                  <span className="min-w-0">
+                    <span className="text-zinc-200">Jouer sur <span className="font-semibold text-white">{chosen.name}</span></span>
+                    {!chosen.supported && <span className="block text-xs text-danger/90">{chosen.reason}</span>}
+                    {chosen.supported && !chosen.online && <span className="block text-xs text-danger/90">Ce lecteur est hors ligne.</span>}
+                  </span>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {targets.map(t => {
-                      const usable = t.supported && t.online
-                      const sel = deviceId === t.id
-                      return (
-                        <button key={t.id} type="button" disabled={!usable} aria-pressed={sel}
-                          onClick={() => setDeviceId(t.id)}
-                          className={`flex items-center gap-2 min-h-11 px-3 rounded border text-left text-sm transition-colors ${
-                            sel ? 'border-accent bg-accent/10 text-white' : 'border-border text-zinc-300 hover:border-zinc-500'
-                          } disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:border-border`}>
-                          <MonitorPlay size={15} className="shrink-0 text-muted" />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate">{t.name}</span>
-                            {!usable && <span className="block text-[10px] text-muted truncate">{!t.supported ? t.reason : 'Hors ligne'}</span>}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <span className="text-muted">Aucun lecteur choisi.</span>
                 )}
-              </fieldset>
+              </div>
+              {targets !== null && (!chosen || !chosen.supported || !chosen.online) && (
+                <p className="text-xs text-muted -mt-2">Change de lecteur dans la barre de lecture{targets.some(t => t.supported && t.online) ? ` (possible : ${targets.filter(t => t.supported && t.online).map(t => t.name).join(', ')})` : ''}.</p>
+              )}
 
               <label className="flex items-center gap-2 min-h-11 cursor-pointer w-fit">
                 <input type="checkbox" className="accent-amber-500 w-4 h-4" checked={host} onChange={e => setHost(e.target.checked)} />
@@ -368,6 +353,9 @@ export default function Games() {
   }, [loadMore, ready])
 
   const current = platforms.find(p => p.id === platformId)
+  // Nom de console distingué par le Hub (Arcade CPS1, CPS2...) plutôt que celui du jeu.
+  const platformNames = new Map(platforms.map(p => [p.id, p.name]))
+  const named = (g: GameRom): GameRom => ({ ...g, platform_name: (g.platform_id != null && platformNames.get(g.platform_id)) || g.platform_name })
 
   const platformsList = (collapsed: boolean) => (
     <nav className="flex-1 py-1 overflow-y-auto" aria-label="Consoles">
@@ -478,7 +466,7 @@ export default function Games() {
                 <div className="flex gap-3 overflow-hidden">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-36 md:h-40 shrink-0 aspect-[2/3] rounded-lg bg-surface-2 animate-pulse" />)}</div>
               ) : (
                 <div className="flex items-start gap-3 overflow-x-auto pb-2 -mx-1 px-1">
-                  {recent.map(g => <GameCard key={g.id} game={g} onOpen={setOpened} heightClass="h-36 md:h-40" />)}
+                  {recent.map(g => <GameCard key={g.id} game={named(g)} onOpen={setOpened} heightClass="h-36 md:h-40" />)}
                 </div>
               )}
             </section>
@@ -489,7 +477,7 @@ export default function Games() {
             {loading && items.length === 0 && <PosterSkeletons count={18} />}
             {items.length > 0 && (
               <div className={`flex flex-wrap items-start gap-x-3 gap-y-4 ${loading ? 'opacity-60' : ''}`}>
-                {items.map(g => <GameCard key={g.id} game={g} onOpen={setOpened} />)}
+                {items.map(g => <GameCard key={g.id} game={named(g)} onOpen={setOpened} />)}
               </div>
             )}
             {!loading && !error && items.length === 0 && <div className="text-center py-16 text-muted text-sm">Aucun jeu trouvé</div>}

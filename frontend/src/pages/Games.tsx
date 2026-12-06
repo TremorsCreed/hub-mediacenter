@@ -476,8 +476,12 @@ export default function Games() {
             {(!debouncedQ && recent && recent.length > 0) && <h2 className="text-xs uppercase tracking-widest text-muted mb-2">{current?.name ?? 'Tous les jeux'}</h2>}
             {loading && items.length === 0 && <PosterSkeletons count={18} />}
             {items.length > 0 && (
-              <div className={`flex flex-wrap items-start gap-x-3 gap-y-4 ${loading ? 'opacity-60' : ''}`}>
+              // Rangées justifiées comme dans FrontStation : l'espace restant se répartit entre
+              // les jaquettes pour que chaque rangée pleine finisse au même bord droit. Le bloc
+              // vide final absorbe l'espace de la dernière rangée, qui reste calée à gauche.
+              <div className={`flex flex-wrap justify-between items-start gap-x-3 gap-y-4 ${loading ? 'opacity-60' : ''}`}>
                 {items.map(g => <GameCard key={g.id} game={named(g)} onOpen={setOpened} />)}
+                <div aria-hidden className="grow" />
               </div>
             )}
             {!loading && !error && items.length === 0 && <div className="text-center py-16 text-muted text-sm">Aucun jeu trouvé</div>}

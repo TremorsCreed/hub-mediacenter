@@ -26,15 +26,19 @@ const DEFAULT_RATIO = 2 / 3
 const clampRatio = (r: number) => Math.min(1.8, Math.max(0.5, r))
 const ratioCache = new Map<string, number>()
 
-function useCoverRatio(path: string | null) {
-  const [ratio, setRatio] = useState(() => (path && ratioCache.get(path)) || DEFAULT_RATIO)
-  useEffect(() => { setRatio((path && ratioCache.get(path)) || DEFAULT_RATIO) }, [path])
+const ratioOf = (path: string | null) => (path && ratioCache.get(path)) || DEFAULT_RATIO
+
+function useCoverRatio(path: string | null, onMeasured?: () => void) {
+  const [ratio, setRatio] = useState(() => ratioOf(path))
+  useEffect(() => { setRatio(ratioOf(path)) }, [path])
   const onLoad = (e: SyntheticEvent<HTMLImageElement>) => {
     const { naturalWidth: w, naturalHeight: h } = e.currentTarget
     if (!path || !w || !h) return
     const r = clampRatio(w / h)
+    const changed = Math.abs(r - ratioOf(path)) > 0.01
     ratioCache.set(path, r)
     setRatio(r)
+    if (changed) onMeasured?.()
   }
   return { ratio, onLoad }
 }
@@ -49,18 +53,20 @@ function Cover({ path, alt, className = '', onLoad }: {
   return <img src={gameCoverUrl(path)} alt={alt} loading="lazy" onLoad={onLoad} onError={() => setErr(true)} className={`object-contain ${className}`} />
 }
 
-// Tuile : la jaquette à ses proportions, le titre dessous. La hauteur vient de la classe
-// (h-40, h-48...), la largeur suit les proportions de la jaquette.
-function GameCard({ game, onOpen, heightClass = 'h-44 md:h-52' }: { game: GameRom; onOpen: (g: GameRom) => void; heightClass?: string }) {
-  const { ratio, onLoad } = useCoverRatio(game.cover_small)
+// Tuile : la jaquette à ses proportions, le titre dessous. Hauteur donnée par la classe
+// (rangée qui défile) ou en pixels par la grille justifiée ; la largeur suit les proportions.
+function GameCard({ game, onOpen, heightClass = 'h-44 md:h-52', height, onMeasured }: {
+  game: GameRom; onOpen: (g: GameRom) => void; heightClass?: string; height?: number; onMeasured?: () => void
+}) {
+  const { ratio, onLoad } = useCoverRatio(game.cover_small, onMeasured)
   return (
     <button
       onClick={() => onOpen(game)}
       title={game.name}
       className="group shrink-0 flex flex-col text-left transition active:scale-[0.97]"
     >
-      <div className={`relative ${heightClass} rounded-lg overflow-hidden bg-surface-2 ring-1 ring-border group-hover:ring-accent/70 group-focus-visible:ring-2 group-focus-visible:ring-accent transition-[width,box-shadow]`}
-        style={{ aspectRatio: ratio }}>
+      <div className={`relative ${height ? '' : heightClass} rounded-lg overflow-hidden bg-surface-2 ring-1 ring-border group-hover:ring-accent/70 group-focus-visible:ring-2 group-focus-visible:ring-accent`}
+        style={height ? { height, width: height * ratio } : { aspectRatio: ratio }}>
         <Cover path={game.cover_small} alt="" className="w-full h-full" onLoad={onLoad} />
         <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
           <Play size={28} className="text-white fill-white" />
@@ -72,6 +78,65 @@ function GameCard({ game, onOpen, heightClass = 'h-44 md:h-52' }: { game: GameRo
         <p className="text-[10px] text-muted truncate mt-0.5">{game.platform_name}</p>
       </div>
     </button>
+  )
+}
+
+// ── Grille justifiée ─────────────────────────────────────────────────────────
+// Comme une galerie photo : espace fixe entre les jaquettes, et chaque rangée pleine prend
+// la hauteur qui la fait finir pile au bord droit (proche de la hauteur visée). Toutes les
+// rangées sont donc alignées des deux côtés ; la dernière garde la hauteur visée.
+const GRID_GAP = 12
+const MAX_STRETCH = 1.25   // une rangée ne grandit pas au-delà de 125 % de la hauteur visée
+
+function JustifiedGrid({ games, onOpen, dim }: { games: GameRom[]; onOpen: (g: GameRom) => void; dim?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  const [, setTick] = useState(0)
+  const raf = useRef(0)
+  // Une jaquette mesurée change sa largeur : on recalcule les rangées (une fois par image).
+  const remeasure = useCallback(() => {
+    cancelAnimationFrame(raf.current)
+    raf.current = requestAnimationFrame(() => setTick(t => t + 1))
+  }, [])
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e.contentRect.width)))
+    ro.observe(el)
+    return () => { ro.disconnect(); cancelAnimationFrame(raf.current) }
+  }, [])
+
+  const target = width < 640 ? 150 : 200
+  const rows: { items: GameRom[]; height: number }[] = []
+  if (width > 0) {
+    let row: GameRom[] = []
+    let sum = 0
+    const fit = (n: number, s: number) => (width - GRID_GAP * (n - 1)) / s
+    for (const g of games) {
+      const r = ratioOf(g.cover_small)
+      if (row.length && (sum + r) * target + GRID_GAP * row.length > width) {
+        // Rangée pleine : on garde la version (avec ou sans cette jaquette) dont la hauteur
+        // est la plus proche de la hauteur visée.
+        const hWithout = fit(row.length, sum)
+        const hWith = fit(row.length + 1, sum + r)
+        if (Math.abs(hWith - target) < Math.abs(hWithout - target)) {
+          rows.push({ items: [...row, g], height: hWith }); row = []; sum = 0; continue
+        }
+        rows.push({ items: row, height: Math.min(hWithout, target * MAX_STRETCH) }); row = []; sum = 0
+      }
+      row.push(g); sum += r
+    }
+    if (row.length) rows.push({ items: row, height: Math.min(target, fit(row.length, sum)) })
+  }
+
+  return (
+    <div ref={ref} className={`flex flex-col gap-4 ${dim ? 'opacity-60' : ''}`}>
+      {rows.map((r, i) => (
+        <div key={i} className="flex items-start" style={{ gap: GRID_GAP }}>
+          {r.items.map(g => <GameCard key={g.id} game={g} onOpen={onOpen} height={r.height} onMeasured={remeasure} />)}
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -476,13 +541,7 @@ export default function Games() {
             {(!debouncedQ && recent && recent.length > 0) && <h2 className="text-xs uppercase tracking-widest text-muted mb-2">{current?.name ?? 'Tous les jeux'}</h2>}
             {loading && items.length === 0 && <PosterSkeletons count={18} />}
             {items.length > 0 && (
-              // Rangées justifiées comme dans FrontStation : l'espace restant se répartit entre
-              // les jaquettes pour que chaque rangée pleine finisse au même bord droit. Le bloc
-              // vide final absorbe l'espace de la dernière rangée, qui reste calée à gauche.
-              <div className={`flex flex-wrap justify-between items-start gap-x-3 gap-y-4 ${loading ? 'opacity-60' : ''}`}>
-                {items.map(g => <GameCard key={g.id} game={named(g)} onOpen={setOpened} />)}
-                <div aria-hidden className="grow" />
-              </div>
+              <JustifiedGrid games={items.map(named)} onOpen={setOpened} dim={loading} />
             )}
             {!loading && !error && items.length === 0 && <div className="text-center py-16 text-muted text-sm">Aucun jeu trouvé</div>}
             <div ref={sentinelRef} className="h-4" />

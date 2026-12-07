@@ -64,7 +64,7 @@ export default function SharedGameAlert() {
           <div className="text-sm text-white leading-snug">
             <span className="font-semibold">{shown.player || 'Quelqu\'un'}</span> ouvre une partie de <span className="font-semibold">{shown.name || 'un jeu'}</span>
           </div>
-          <div className="text-xs text-zinc-400 truncate">
+          <div className="text-xs text-zinc-400 leading-snug">
             {shown.platform ? `${shown.platform}, sur ${shown.device_name}` : `Sur ${shown.device_name}`}. Rejoins-la depuis l'accueil de FrontStation sur un PC.
           </div>
         </div>

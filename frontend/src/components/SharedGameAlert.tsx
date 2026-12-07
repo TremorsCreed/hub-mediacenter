@@ -20,7 +20,7 @@ export default function SharedGameAlert() {
   const { currentUser } = useUser()
   const [shown, setShown] = useState<SharedGame | null>(null)
   const seen = useRef<string[]>(loadSeen())
-  const hideTimer = useRef<number>()
+  const hideTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
     let alive = true

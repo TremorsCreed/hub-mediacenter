@@ -104,7 +104,7 @@ function playedAgo(iso: string | null): string {
   const t = iso ? Date.parse(iso) : NaN
   if (!Number.isFinite(t)) return 'Joué récemment'
   const min = Math.max(0, Math.round((Date.now() - t) / 60000))
-  if (min < 60) return min <= 1 ? 'Joué à l'instant' : `Joué il y a ${min} min`
+  if (min < 60) return min <= 1 ? "Joué à l'instant" : `Joué il y a ${min} min`
   const h = Math.round(min / 60)
   if (h < 24) return `Joué il y a ${h} h`
   const d = Math.round(h / 24)

@@ -192,7 +192,12 @@ router.get('/progress', async (req, res) => {
     const m = r.plex_id ? plexMeta[String(r.plex_id)] : undefined
     return m ? { ...r, position: m.viewOffset, duration: m.duration } : r
   })
+  // YouTube sort de « Reprendre » (demande de David, 2026-12-07) : la progression n'est pas
+  // rangée par profil, et les vidéos regardées en masse sur la Shield noyaient la rangée.
+  // La reprise d'une playlist (?all=1) les garde.
+  const isYoutube = (r: any) => /youtube/i.test(String(r.app ?? '')) || /youtube/i.test(String(r.package ?? ''))
   const inWindow = enriched.filter(r => {
+    if (!all && isYoutube(r)) return false
     if (!(r.duration > 0)) return false
     // Épisode suivant enchaîné par l'app : à peine entamé par définition, on le garde.
     const low = Number(r.next_up) === 1 || (all ? r.position > 30000 : r.position > r.duration * 0.02)

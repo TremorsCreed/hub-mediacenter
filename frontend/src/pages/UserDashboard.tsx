@@ -16,10 +16,11 @@ import {
 } from 'lucide-react'
 
 // ── Rangées disponibles + ordre par défaut ───────────────────────────────────
-type RailId = 'current' | 'resume' | 'apps' | 'favorites' | 'default_playlist' | 'ondeck' | 'quick'
+type RailId = 'current' | 'resume' | 'games' | 'apps' | 'favorites' | 'default_playlist' | 'ondeck' | 'quick'
 const RAIL_META: Record<RailId, { label: string }> = {
   current: { label: 'En cours' },
   resume: { label: 'Reprendre' },
+  games: { label: 'Reprendre une partie' },
   apps: { label: 'Applications' },
   favorites: { label: 'Mes favoris' },
   default_playlist: { label: 'Playlist par défaut' },
@@ -27,7 +28,7 @@ const RAIL_META: Record<RailId, { label: string }> = {
   quick: { label: 'Accès rapide' },
 }
 const DEFAULT_RAILS: { id: RailId; on: boolean }[] = [
-  { id: 'current', on: true }, { id: 'resume', on: true }, { id: 'apps', on: true }, { id: 'favorites', on: true }, { id: 'default_playlist', on: true }, { id: 'ondeck', on: true }, { id: 'quick', on: true },
+  { id: 'current', on: true }, { id: 'resume', on: true }, { id: 'games', on: true }, { id: 'apps', on: true }, { id: 'favorites', on: true }, { id: 'default_playlist', on: true }, { id: 'ondeck', on: true }, { id: 'quick', on: true },
 ]
 
 const KIND_LABEL: Record<string, string> = { series: 'Série', show: 'Série', playlist: 'Playlist', movie: 'Film', vod: 'Film' }
@@ -569,21 +570,13 @@ export default function UserDashboard() {
           )
         }
         if (id === 'resume') {
-          // Vidéos et jeux mêlés, du plus récent au plus ancien.
-          const entries: ({ kind: 'media'; at: number; it: ProgressItem } | { kind: 'game'; at: number; g: GameRom })[] = [
-            ...resume.map(it => ({ kind: 'media' as const, at: it.updated_at, it })),
-            // Catalogue Jeux masqué dans la barre latérale : ses jeux sortent aussi d'ici.
-            ...(hiddenCatalogs.includes('games') ? [] : recentGames).map(g => ({ kind: 'game' as const, at: Date.parse(g.last_played ?? '') || 0, g })),
-          ].sort((a, b) => b.at - a.at)
-          if (!entries.length) {
+          if (!resume.length) {
             if (!resumeLoading) return null
             return <Rail key={id} icon={RotateCcw} title={RAIL_META.resume.label}><RailLoading wide /></Rail>
           }
           return (
-            <Rail key={id} icon={RotateCcw} title={RAIL_META.resume.label} count={entries.length}>
-              {entries.map(en => {
-                if (en.kind === 'game') return <GameResumeCard key={`game:${en.g.id}`} g={en.g} busy={launching === `game:${en.g.id}`} onPlay={() => playGame(en.g)} />
-                const it = en.it
+            <Rail key={id} icon={RotateCcw} title={RAIL_META.resume.label} count={resume.length}>
+              {resume.map(it => {
                 const busy = launching === `resume:${it.media_key}`
                 // Hors Hub : relançable dès qu'on connaît l'app. « Depuis le début »
                 // reste impossible, on ne pilote pas le lecteur de ces apps.
@@ -641,6 +634,16 @@ export default function UserDashboard() {
                   </div>
                 )
               })}
+            </Rail>
+          )
+        }
+        if (id === 'games') {
+          // Jeux RomM du profil (FrontStation). Masquée si le catalogue Jeux est caché ou
+          // si rien n'a été joué ce mois.
+          if (hiddenCatalogs.includes('games') || !recentGames.length) return null
+          return (
+            <Rail key={id} icon={Gamepad2} title={RAIL_META.games.label} count={recentGames.length}>
+              {recentGames.map(g => <GameResumeCard key={g.id} g={g} busy={launching === `game:${g.id}`} onPlay={() => playGame(g)} />)}
             </Rail>
           )
         }

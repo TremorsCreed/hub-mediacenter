@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, AppsPrefs, TraktDiscover, TraktDiscoverItem, CompanionInboxItem, Playlist, PlaylistItem, playbackTargets, CATALOGS_CHANGED, type CatalogKey } from '../api'
+import { api, gameCoverUrl, GameApiError, type GameRom, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, AppsPrefs, TraktDiscover, TraktDiscoverItem, CompanionInboxItem, Playlist, PlaylistItem, playbackTargets, CATALOGS_CHANGED, type CatalogKey } from '../api'
 import CompanionFicheCard from '../components/CompanionFicheCard'
 import Artwork from '../components/Artwork'
 import { ArtworkRef, ownArtworkUrl, useDominantColor, rgba } from '../lib/artwork'
@@ -96,6 +96,61 @@ const PKG_LABEL: Record<string, string> = {
 // publient (lien profond vérifié). Pour elles, « Reprendre » est une vraie reprise :
 // le bon épisode, puis saut à la position. Garder en phase avec AppLauncher.DEEP_LINKS.
 const DEEP_LINK_PKGS = new Set(['com.crunchyroll.crunchyroid'])
+// Jeux dans « Reprendre » : ceux du mois, les plus récents d'abord.
+const GAME_RESUME_MAX_AGE_MS = 30 * 24 * 3600 * 1000
+const GAME_RESUME_MAX = 8
+
+function playedAgo(iso: string | null): string {
+  const t = iso ? Date.parse(iso) : NaN
+  if (!Number.isFinite(t)) return 'Joué récemment'
+  const min = Math.max(0, Math.round((Date.now() - t) / 60000))
+  if (min < 60) return min <= 1 ? 'Joué à l'instant' : `Joué il y a ${min} min`
+  const h = Math.round(min / 60)
+  if (h < 24) return `Joué il y a ${h} h`
+  const d = Math.round(h / 24)
+  return d === 1 ? 'Joué hier' : `Joué il y a ${d} jours`
+}
+
+// Carte d'un jeu dans « Reprendre » : même gabarit 16:9 que les vidéos. La jaquette garde
+// ses proportions (boîte SNES en paysage, boîtier DS presque carré) sur un fond flouté
+// tiré d'elle-même, au lieu d'être rognée.
+function GameResumeCard({ g, busy, onPlay }: { g: GameRom; busy: boolean; onPlay: () => void }) {
+  const cover = gameCoverUrl(g.cover_small ?? g.cover_large)
+  return (
+    <div className="hover-pop group relative w-60 shrink-0 snap-start">
+      <button onClick={onPlay} disabled={busy} className="w-full text-left disabled:opacity-50 block">
+        <div className="relative w-full aspect-video bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
+          {cover ? (
+            <>
+              <img src={cover} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-50" />
+              <img src={cover} alt="" className="relative w-full h-full object-contain py-2" />
+            </>
+          ) : <div className="w-full h-full flex items-center justify-center text-zinc-700"><Gamepad2 size={28} /></div>}
+          <div className="absolute top-1.5 left-1.5 bg-black/65 backdrop-blur-sm rounded px-1.5 py-0.5 flex items-center gap-1 max-w-[85%]">
+            <Gamepad2 size={11} className="text-white/90 shrink-0" />
+            <span className="text-[9px] font-bold uppercase tracking-wide text-white/90 truncate">{g.platform_name || 'Jeu'}</span>
+          </div>
+          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center">
+            <div className="w-11 h-11 rounded-full bg-amber-500/90 text-zinc-950 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+              <Play size={18} fill="currentColor" />
+            </div>
+          </div>
+          {busy && <div className="absolute inset-0 bg-black/70 flex items-center justify-center"><Loader2 size={20} className="animate-spin text-amber-400" /></div>}
+        </div>
+        <div className="text-sm mt-1.5 truncate">{g.name}</div>
+        <div className="text-[11px] text-zinc-500">{playedAgo(g.last_played)}</div>
+      </button>
+      <div className="flex gap-1.5 mt-1.5">
+        <button onClick={onPlay} disabled={busy}
+          title="Lance le jeu dans FrontStation sur le lecteur choisi"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 disabled:opacity-40">
+          <Play size={13} fill="currentColor" /> Jouer
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function targetsMedia(it: ProgressItem): boolean {
   return !!it.media_uri || (!!it.media_id && !!it.package && DEEP_LINK_PKGS.has(it.package))
 }
@@ -167,6 +222,8 @@ export default function UserDashboard() {
   const { deviceId, setDeviceId, reconcile } = usePersistentDevice()
   const { apps: deviceApps, loading: appsLoading } = useDeviceApps(deviceId)
   const [resume, setResume] = useState<ProgressItem[]>([])
+  // Jeux RomM joués récemment (FrontStation) : ils rejoignent « Reprendre ».
+  const [recentGames, setRecentGames] = useState<GameRom[]>([])
   const [resumeLoading, setResumeLoading] = useState(true)
   const [onDeck, setOnDeck] = useState<PlexOnDeckItem[]>([])
   const [onDeckLoading, setOnDeckLoading] = useState(true)
@@ -203,6 +260,9 @@ export default function UserDashboard() {
   useEffect(() => {
     const refresh = () => {
       api.state.progress().then(setResume).catch(() => {}).finally(() => setResumeLoading(false))
+      api.games.recent()
+        .then(gs => setRecentGames(gs.filter(g => g.last_played && Date.now() - Date.parse(g.last_played) < GAME_RESUME_MAX_AGE_MS).slice(0, GAME_RESUME_MAX)))
+        .catch(() => setRecentGames([]))
       api.plex.onDeck(20).then(setOnDeck).catch(() => setOnDeck([])).finally(() => setOnDeckLoading(false))
     }
     refresh()
@@ -309,6 +369,17 @@ export default function UserDashboard() {
       if (viaApp && !targetsMedia(it)) flash(`▶ ${appLabel(appMeta, it.package)} ouvert`, true)
       else flash(fromStart ? `▶ ${r.title}` : `⟲ ${r.title}`, true)
     } catch (e: any) { flash(`Échec : ${e.message}`, false) } finally { setLaunching(null) }
+  }
+
+  const playGame = async (g: GameRom) => {
+    if (!deviceId) { flash('Choisis un lecteur', false); return }
+    setLaunching(`game:${g.id}`)
+    try {
+      await api.games.play({ device_id: deviceId, rom_id: g.id })
+      flash(`▶ ${g.name}`, true)
+    } catch (e) {
+      flash(e instanceof GameApiError ? e.message : `Échec : ${(e as Error).message}`, false)
+    } finally { setLaunching(null) }
   }
 
   const onDeckPlay = async (it: PlexOnDeckItem) => {
@@ -498,13 +569,21 @@ export default function UserDashboard() {
           )
         }
         if (id === 'resume') {
-          if (!resume.length) {
+          // Vidéos et jeux mêlés, du plus récent au plus ancien.
+          const entries: ({ kind: 'media'; at: number; it: ProgressItem } | { kind: 'game'; at: number; g: GameRom })[] = [
+            ...resume.map(it => ({ kind: 'media' as const, at: it.updated_at, it })),
+            // Catalogue Jeux masqué dans la barre latérale : ses jeux sortent aussi d'ici.
+            ...(hiddenCatalogs.includes('games') ? [] : recentGames).map(g => ({ kind: 'game' as const, at: Date.parse(g.last_played ?? '') || 0, g })),
+          ].sort((a, b) => b.at - a.at)
+          if (!entries.length) {
             if (!resumeLoading) return null
             return <Rail key={id} icon={RotateCcw} title={RAIL_META.resume.label}><RailLoading wide /></Rail>
           }
           return (
-            <Rail key={id} icon={RotateCcw} title={RAIL_META.resume.label} count={resume.length}>
-              {resume.map(it => {
+            <Rail key={id} icon={RotateCcw} title={RAIL_META.resume.label} count={entries.length}>
+              {entries.map(en => {
+                if (en.kind === 'game') return <GameResumeCard key={`game:${en.g.id}`} g={en.g} busy={launching === `game:${en.g.id}`} onPlay={() => playGame(en.g)} />
+                const it = en.it
                 const busy = launching === `resume:${it.media_key}`
                 // Hors Hub : relançable dès qu'on connaît l'app. « Depuis le début »
                 // reste impossible, on ne pilote pas le lecteur de ces apps.

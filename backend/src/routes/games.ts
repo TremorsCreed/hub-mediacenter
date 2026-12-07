@@ -10,7 +10,7 @@ import { WsPlayCommand } from '../types'
 import {
   RommError, ROMM_URL, rommGet, rommFetchAsset, accountInfo, unlinkAccount, startPairing, getPairing, cancelPairingsOf, getAccount,
 } from '../romm'
-import { registerRequest, getRequest, failRequest } from '../frontstation'
+import { registerRequest, getRequest, failRequest, getAllSessions } from '../frontstation'
 import { isDead, markDead } from '../imageNegCache'
 
 // Module « Jeux » : catalogue RomM (jeton du profil actif), lancement dans FrontStation
@@ -120,7 +120,8 @@ router.get('/platforms', async (req, res) => {
 const ListSchema = z.object({
   platform_id: z.coerce.number().int().optional(),
   q: z.string().max(100).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(48),
+  favorite: z.enum(['1', 'true']).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(48),
   offset: z.coerce.number().int().min(0).default(0),
 })
 
@@ -128,9 +129,11 @@ router.get('/roms', async (req, res) => {
   const uid = needProfile(req, res); if (uid == null) return
   const parsed = ListSchema.safeParse(req.query)
   if (!parsed.success) return res.status(400).json({ error: 'paramètres invalides' })
-  const { platform_id, q, limit, offset } = parsed.data
+  const { platform_id, q, favorite, limit, offset } = parsed.data
   const qs = new URLSearchParams({ order_by: 'name', order_dir: 'asc', limit: String(limit), offset: String(offset) })
   if (platform_id != null) qs.set('platform_ids', String(platform_id))
+  // Favoris du joueur : la collection « Favorites » de RomM, comme FrontStation.
+  if (favorite) qs.set('favorite', 'true')
   if (q?.trim()) qs.set('search_term', q.trim())
   try {
     const page = await rommGet(uid, `/api/roms?${qs}`)
@@ -302,6 +305,25 @@ router.post('/play', async (req, res) => {
   }
   console.log(`[games] lancement « ${rom.name} » (#${rom_id}) sur ${target.name} pour ${acc.romm_username} req=${reqId}${mode === 'host' ? ' (host)' : ''}`)
   res.json({ req: reqId })
+})
+
+// Parties partagées en cours (FrontStation en hôte) : le Hub prévient les autres membres
+// du foyer. Le joueur est retrouvé par son pseudo RomM pour afficher son prénom.
+router.get('/shared', async (_req, res) => {
+  const hosts = getAllSessions().filter(s => s.host)
+  if (!hosts.length) return res.json([])
+  const { rows: devs } = await db.execute('SELECT id, name FROM devices')
+  const devName = new Map((devs as any[]).map(d => [String(d.id), String(d.name)]))
+  const { rows: accs } = await db.execute('SELECT a.user_id, a.romm_username, u.name FROM romm_accounts a JOIN users u ON u.id = a.user_id')
+  const byLogin = new Map((accs as any[]).map(a => [String(a.romm_username).toLowerCase(), { id: Number(a.user_id), name: String(a.name) }]))
+  res.json(hosts.map(s => {
+    const who = byLogin.get(s.joueur.toLowerCase())
+    return {
+      key: `${s.device_id}:${s.req}`, device_id: s.device_id, device_name: devName.get(s.device_id) ?? s.machine,
+      user_id: who?.id ?? null, player: who?.name ?? s.joueur, rom_id: s.rom_id, name: s.name, platform: s.platform,
+      cover_path: s.cover_path, state: s.state, started_at: s.started_at,
+    }
+  }))
 })
 
 router.get('/requests/:req', (req, res) => {

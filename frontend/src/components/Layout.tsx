@@ -7,6 +7,7 @@ import { usePersistedState } from '../usePersistedState'
 import { useIsMobile } from '../useMediaQuery'
 import NowPlayingBar, { type Dock } from './NowPlayingBar'
 import RemoteScreen from './RemoteScreen'
+import SharedGameAlert from './SharedGameAlert'
 
 // Horodatage de build compact (UTC) : "MM-DD HH:mm" depuis un ISO.
 const fmtBuild = (iso?: string) => (iso ? iso.slice(5, 16).replace('T', ' ') : '…')
@@ -341,6 +342,9 @@ export default function Layout() {
 
       {/* Modale miroir d'écran (ws-scrcpy), ouverte par les boutons « Remote » */}
       <RemoteScreen />
+
+      {/* Annonce des parties à plusieurs ouvertes dans FrontStation */}
+      <SharedGameAlert />
     </div>
   )
 }

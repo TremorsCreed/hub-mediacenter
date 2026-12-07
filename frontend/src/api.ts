@@ -803,6 +803,10 @@ export interface GameRequest {
   req: string; device_id: string; rom_id: number; mode: 'solo' | 'host'; state: GameRequestState
   name: string; platform: string; cover_path: string; message: string; minutes: number | null; updated_at: number
 }
+export interface SharedGame {
+  key: string; device_id: string; device_name: string; user_id: number | null; player: string
+  rom_id: number | null; name: string; platform: string; cover_path: string; state: 'starting' | 'playing'; started_at: number
+}
 export const gameCoverUrl = (path: string | null | undefined) => path ? `/api/games/cover?path=${encodeURIComponent(path)}` : ''
 
 // Erreur d'API avec le code machine (not_linked, token_expired…) en plus du message.
@@ -880,15 +884,17 @@ export const api = {
     pairStatus: (id: string) => gget<GamePairing>(`/games/account/pair/${encodeURIComponent(id)}`),
     unlink: (userId: number) => gsend<{ ok: boolean }>('DELETE', `/games/account/${userId}`),
     platforms: () => gget<GamePlatform[]>('/games/platforms'),
-    roms: (o: { platform_id?: number; q?: string; limit?: number; offset?: number }) => {
+    roms: (o: { platform_id?: number; q?: string; favorite?: boolean; limit?: number; offset?: number }) => {
       const p = new URLSearchParams()
       if (o.platform_id != null) p.set('platform_id', String(o.platform_id))
       if (o.q) p.set('q', o.q)
+      if (o.favorite) p.set('favorite', '1')
       p.set('limit', String(o.limit ?? 48)); p.set('offset', String(o.offset ?? 0))
       return gget<{ total: number; offset: number; limit: number; items: GameRom[] }>(`/games/roms?${p}`)
     },
     rom: (id: number) => gget<GameRomDetail>(`/games/roms/${id}`),
     recent: () => gget<GameRom[]>('/games/recent'),
+    shared: () => gget<SharedGame[]>('/games/shared'),
     devices: () => gget<{ devices: GameTarget[]; default_device_id: string | null }>('/games/devices'),
     play: (b: { device_id: string; rom_id: number; mode?: 'host' }) => gsend<{ req: string }>('POST', '/games/play', b),
     request: (req: string) => gget<GameRequest>(`/games/requests/${encodeURIComponent(req)}`),

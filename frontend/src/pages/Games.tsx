@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import {
   Gamepad2, Joystick, Search, Play, Loader2, AlertCircle, Library, ChevronLeft, ChevronRight, ChevronDown,
-  X, MonitorPlay, Users, Square, Check, Link2, History,
+  X, MonitorPlay, Users, Square, Check, Link2, History, Heart,
 } from 'lucide-react'
 import {
   api, gameCoverUrl, GameApiError, GameAccount, GamePlatform, GameRom, GameRomDetail, GameTarget, GameRequest,
@@ -87,6 +87,23 @@ function GameCard({ game, onOpen, heightClass = 'h-44 md:h-52', height, onMeasur
 // rangées sont donc alignées des deux côtés ; la dernière garde la hauteur visée.
 const GRID_GAP = 12
 const MAX_STRETCH = 1.25   // une rangée ne grandit pas au-delà de 125 % de la hauteur visée
+
+// Rangée horizontale (favoris, derniers joués) : masquée quand elle est vide.
+function GameRow({ label, icon, games, named, onOpen }: { label: string; icon: ReactNode; games: GameRom[] | null; named: (g: GameRom) => GameRom; onOpen: (g: GameRom) => void }) {
+  if (games !== null && games.length === 0) return null
+  return (
+    <section aria-label={label}>
+      <h2 className="flex items-center gap-1.5 text-xs uppercase tracking-widest text-muted mb-2">{icon} {label}</h2>
+      {games === null ? (
+        <div className="flex gap-3 overflow-hidden">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-36 md:h-40 shrink-0 aspect-[2/3] rounded-lg bg-surface-2 animate-pulse" />)}</div>
+      ) : (
+        <div className="flex items-start gap-3 overflow-x-auto pb-2 -mx-1 px-1">
+          {games.map(g => <GameCard key={g.id} game={named(g)} onOpen={onOpen} heightClass="h-36 md:h-40" />)}
+        </div>
+      )}
+    </section>
+  )
+}
 
 function JustifiedGrid({ games, onOpen, dim }: { games: GameRom[]; onOpen: (g: GameRom) => void; dim?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -333,6 +350,7 @@ export default function Games() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [recent, setRecent] = useState<GameRom[] | null>(null)
+  const [favorites, setFavorites] = useState<GameRom[] | null>(null)
   const [opened, setOpened] = useState<GameRom | null>(null)
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null)
   const [platformsCollapsed, setPlatformsCollapsed] = useState(false)
@@ -373,6 +391,17 @@ export default function Games() {
     api.games.recent().then(setRecent).catch(e => { if (!handleAccountError(e)) setRecent([]) })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, acctKey])
+
+  // Favoris de la console choisie (ou de toutes), comme la rangée de FrontStation.
+  useEffect(() => {
+    if (!ready) return
+    let alive = true
+    setFavorites(null)
+    api.games.roms({ platform_id: platformId || undefined, favorite: true, limit: 200, offset: 0 })
+      .then(r => { if (alive) setFavorites(r.items) })
+      .catch(() => { if (alive) setFavorites([]) })
+    return () => { alive = false }
+  }, [ready, acctKey, platformId])
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 300)
@@ -523,22 +552,16 @@ export default function Games() {
             </div>
           )}
 
-          {/* Derniers joués */}
-          {!debouncedQ && (recent === null || recent.length > 0) && (
-            <section aria-label="Derniers joués">
-              <h2 className="flex items-center gap-1.5 text-xs uppercase tracking-widest text-muted mb-2"><History size={13} /> Derniers joués</h2>
-              {recent === null ? (
-                <div className="flex gap-3 overflow-hidden">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-36 md:h-40 shrink-0 aspect-[2/3] rounded-lg bg-surface-2 animate-pulse" />)}</div>
-              ) : (
-                <div className="flex items-start gap-3 overflow-x-auto pb-2 -mx-1 px-1">
-                  {recent.map(g => <GameCard key={g.id} game={named(g)} onOpen={setOpened} heightClass="h-36 md:h-40" />)}
-                </div>
-              )}
-            </section>
+          {!debouncedQ && (
+            <>
+              <GameRow label="Favoris" icon={<Heart size={13} />} games={favorites} named={named} onOpen={setOpened} />
+              <GameRow label="Derniers joués" icon={<History size={13} />} named={named} onOpen={setOpened}
+                games={recent && platformId ? recent.filter(g => g.platform_id === platformId) : recent} />
+            </>
           )}
 
           <section aria-label="Jeux">
-            {(!debouncedQ && recent && recent.length > 0) && <h2 className="text-xs uppercase tracking-widest text-muted mb-2">{current?.name ?? 'Tous les jeux'}</h2>}
+            {(!debouncedQ && ((recent?.length ?? 0) > 0 || (favorites?.length ?? 0) > 0)) && <h2 className="text-xs uppercase tracking-widest text-muted mb-2">{current?.name ?? 'Tous les jeux'}</h2>}
             {loading && items.length === 0 && <PosterSkeletons count={18} />}
             {items.length > 0 && (
               <JustifiedGrid games={items.map(named)} onOpen={setOpened} dim={loading} />

@@ -29,6 +29,8 @@ export interface ModuleDef {
   family: ModuleFamily
   icon: string            // nom d'icône connu de l'écran (lucide)
   route: string           // page du catalogue
+  // Programme dont le module affiche le contenu (mention « Propulsé par » + logo).
+  product?: { name: string; url: string; logo?: string }
   legacy?: boolean        // réglages et disponibilité encore gérés hors du registre
   settingsLink?: string   // où se règle un module legacy
   fields?: ModuleField[]
@@ -42,11 +44,11 @@ export interface ModuleDef {
 }
 
 const MODULES: ModuleDef[] = [
-  { id: 'discover', label: 'Découvrir', description: 'Où un titre est disponible, via le compte Plex.', family: 'discovery', icon: 'compass', route: '/catalog/discover', legacy: true, settingsLink: '/admin/credentials' },
+  { id: 'discover', label: 'Découvrir', description: 'Où un titre est disponible, via le compte Plex.', family: 'discovery', icon: 'compass', route: '/catalog/discover', product: { name: 'Plex', url: 'https://www.plex.tv', logo: '/logos/plex.svg' }, legacy: true, settingsLink: '/admin/credentials' },
   { id: 'iptv', label: 'IPTV', description: 'TV en direct, films et séries des sources IPTV.', family: 'live', icon: 'radio', route: '/catalog/iptv', legacy: true, settingsLink: '/admin/credentials' },
-  { id: 'plex', label: 'Jellyfin', description: 'Films et séries de la bibliothèque Jellyfin.', family: 'video', icon: 'film', route: '/catalog/plex', legacy: true, settingsLink: '/admin/credentials' },
-  { id: 'launchbox', label: 'LaunchBox', description: 'Jeux du PC via LaunchBox.', family: 'games', icon: 'gamepad', route: '/catalog/launchbox', legacy: true },
-  { id: 'games', label: 'Jeux', description: 'Jeux rétro via RomM et FrontStation.', family: 'games', icon: 'joystick', route: '/catalog/games', legacy: true },
+  { id: 'plex', label: 'Jellyfin', description: 'Films et séries de la bibliothèque Jellyfin.', family: 'video', icon: 'film', route: '/catalog/plex', product: { name: 'Jellyfin', url: 'https://jellyfin.org', logo: '/logos/jellyfin.svg' }, legacy: true, settingsLink: '/admin/credentials' },
+  { id: 'launchbox', label: 'LaunchBox', description: 'Jeux du PC via LaunchBox.', family: 'games', icon: 'gamepad', route: '/catalog/launchbox', product: { name: 'LaunchBox', url: 'https://www.launchbox-app.com' }, legacy: true },
+  { id: 'games', label: 'RomM', description: 'Jeux rétro via RomM et FrontStation.', family: 'games', icon: 'joystick', route: '/catalog/games', product: { name: 'RomM', url: 'https://romm.app', logo: '/logos/romm.svg' }, legacy: true },
 ]
 
 export function registerModule(def: ModuleDef): void {
@@ -71,6 +73,23 @@ export async function initModules(): Promise<void> {
     updated_at BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (module_id, user_id)
   )`)
+  await db.execute('ALTER TABLE module_config ADD COLUMN IF NOT EXISTS custom_label TEXT')
+}
+
+// Nom choisi par l'admin pour un module (sinon celui du programme). Vit à part des
+// réglages : « Oublier les réglages » ne le touche pas, et il vaut aussi pour un legacy.
+export async function readLabels(): Promise<Record<string, string>> {
+  const { rows } = await db.execute("SELECT module_id, custom_label FROM module_config WHERE custom_label IS NOT NULL AND custom_label <> ''")
+  const out: Record<string, string> = {}
+  for (const r of rows as any[]) out[String(r.module_id)] = String(r.custom_label)
+  return out
+}
+export async function setLabel(id: string, label: string | null): Promise<void> {
+  await db.execute({
+    sql: `INSERT INTO module_config (module_id, custom_label, updated_at) VALUES (?, ?, ?)
+          ON CONFLICT (module_id) DO UPDATE SET custom_label = excluded.custom_label, updated_at = excluded.updated_at`,
+    args: [id, label, Date.now()],
+  })
 }
 
 // Réglages d'un module pour UN profil (vide si le profil n'a rien de particulier).

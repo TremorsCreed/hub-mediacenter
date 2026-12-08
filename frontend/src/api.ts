@@ -36,10 +36,11 @@ function authHeaders(json = false): Record<string, string> {
 export type CatalogKey = string
 
 // ── Modules ──────────────────────────────────────────────────────────────────
-export interface HubModule { id: string; label: string; family: string; icon: string; route: string; legacy: boolean; available: boolean | null }
+export interface ModuleProduct { name: string; url: string; logo?: string }
+export interface HubModule { id: string; label: string; default_label: string; product: ModuleProduct | null; family: string; icon: string; route: string; legacy: boolean; available: boolean | null }
 export interface ModuleField { key: string; label: string; type: 'url' | 'text' | 'secret'; placeholder?: string; help?: string; required?: boolean }
 export interface AdminModule {
-  id: string; label: string; description: string; family: string; icon: string; route: string
+  id: string; label: string; default_label: string; product: ModuleProduct | null; description: string; family: string; icon: string; route: string
   legacy: boolean; settings_link: string | null; fields: ModuleField[]
   enabled: boolean | null; configured: boolean | null; config: Record<string, string | boolean>; testable: boolean
   profile_fields: ModuleField[]; profile_help: string | null
@@ -993,6 +994,7 @@ export const api = {
     save: (id: string, input: Record<string, string>) => put<{ ok: boolean; enabled: boolean }>(`/modules/${id}/config`, input),
     setEnabled: (id: string, enabled: boolean) => put<{ ok: boolean }>(`/modules/${id}/enabled`, { enabled }),
     reset: (id: string) => del<{ ok: boolean }>(`/modules/${id}/config`),
+    setLabel: (id: string, label: string) => put<{ ok: boolean; label: string }>(`/modules/${id}/label`, { label }),
     saveProfile: (id: string, userId: number, input: Record<string, string>) => put<{ ok: boolean; account: string }>(`/modules/${id}/profile/${userId}`, input),
     resetProfile: (id: string, userId: number) => del<{ ok: boolean }>(`/modules/${id}/profile/${userId}`),
   },

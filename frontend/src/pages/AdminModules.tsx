@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertCircle, CheckCircle2, ChevronDown, Loader2, Save, Trash2, Zap, Compass, Radio, Film, Gamepad2, Joystick, Headphones, Puzzle } from 'lucide-react'
 import { api, AdminModule, CATALOGS_CHANGED } from '../api'
+import PoweredBy from '../components/PoweredBy'
 
 const ICONS: Record<string, typeof Puzzle> = { compass: Compass, radio: Radio, film: Film, gamepad: Gamepad2, joystick: Joystick, headphones: Headphones }
 const FAMILY: Record<string, string> = { video: 'Vidéo', live: 'TV en direct', music: 'Musique', games: 'Jeux', audiobooks: 'Livres audio', discovery: 'Découverte' }
@@ -22,6 +23,21 @@ function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void })
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState<'test' | 'save' | 'toggle' | 'remove' | null>(null)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
+  const [name, setName] = useState(m.label)
+  const [nameNote, setNameNote] = useState<{ ok: boolean; text: string } | null>(null)
+  const [naming, setNaming] = useState(false)
+  useEffect(() => { setName(m.label) }, [m.label])
+  const renamed = m.label !== m.default_label
+
+  const saveName = async (value: string) => {
+    setNaming(true); setNameNote(null)
+    try {
+      const r = await api.modules.setLabel(m.id, value)
+      setNameNote({ ok: true, text: r.label === m.default_label ? "Nom d'origine rétabli." : `Le menu affiche maintenant « ${r.label} ».` })
+      onChanged(); window.dispatchEvent(new Event(CATALOGS_CHANGED))
+    } catch (e: any) { setNameNote({ ok: false, text: e.message || 'Renommage impossible.' }) }
+    finally { setNaming(false) }
+  }
 
   // Champs non secrets pré-remplis avec ce qui est enregistré ; un secret reste vide.
   useEffect(() => {
@@ -47,7 +63,7 @@ function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void })
         <Icon size={18} className="text-amber-400 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold">{m.label}</span>
-          {(FAMILY[m.family] ?? m.family) !== m.label && <span className="block text-[11px] text-zinc-500">{FAMILY[m.family] ?? m.family}</span>}
+          <span className="block text-[11px] text-zinc-500">{[FAMILY[m.family] ?? m.family, renamed ? m.default_label : null].filter(x => x && x !== m.label).join(' · ')}</span>
         </span>
         <Badge m={m} />
         <ChevronDown size={14} className={`text-zinc-500 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
@@ -56,6 +72,32 @@ function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void })
       {open && (
         <div className="px-4 pb-4 space-y-3">
           <p className="text-xs text-zinc-500">{m.description}</p>
+          {m.product && <PoweredBy product={m.product} />}
+
+          <div>
+            <label htmlFor={`mod-${m.id}-name`} className="text-xs text-zinc-500 block mb-1">Nom dans le menu</label>
+            <div className="flex gap-2">
+              <input
+                id={`mod-${m.id}-name`}
+                className={INPUT}
+                maxLength={30}
+                autoComplete="off"
+                value={name}
+                placeholder={m.default_label}
+                onChange={e => setName(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && name.trim() !== m.label) saveName(name) }}
+              />
+              <button disabled={naming || name.trim() === m.label} onClick={() => saveName(name)} className={`${BTN} bg-zinc-800 hover:bg-zinc-700 shrink-0`}>
+                {naming ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />} Renommer
+              </button>
+              {renamed && (
+                <button disabled={naming} onClick={() => saveName('')} title={`Revenir à « ${m.default_label} »`} className={`${BTN} border border-zinc-700 text-zinc-300 hover:text-white shrink-0`}>
+                  D'origine
+                </button>
+              )}
+            </div>
+            {nameNote && <p role="status" className={`text-[11px] mt-1 ${nameNote.ok ? 'text-emerald-400' : 'text-red-400'}`}>{nameNote.text}</p>}
+          </div>
 
           {m.legacy ? (
             <p className="text-xs text-zinc-500">

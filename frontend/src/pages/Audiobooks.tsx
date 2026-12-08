@@ -4,6 +4,7 @@ import { AlertCircle, ArrowLeft, Headphones, Loader2, Pause, Play, RotateCcw, Ro
 import { api, absCoverUrl, playbackTargets, AbsBook, AbsBookSummary, AbsGroup, AbsGroupKind, Device } from '../api'
 import { useCurrentDeviceId } from '../usePersistentDevice'
 import { useModalA11y } from '../useModalA11y'
+import { useModuleLabel } from '../useModules'
 
 // « 3 h 12 », « 47 min », et pour le lecteur « 1:02:07 ».
 const human = (s: number) => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min` }
@@ -231,6 +232,7 @@ function BookSheet({ id, device, onClose, onListen }: { id: string; device: Devi
 
 // ── Catalogue ────────────────────────────────────────────────────────────────
 export default function Audiobooks() {
+  const title = useModuleLabel('audiobookshelf', 'Audiobookshelf')
   const [libraries, setLibraries] = useState<{ id: string; name: string }[] | null>(null)
   const [library, setLibrary] = useState('')
   const [q, setQ] = useState('')
@@ -299,7 +301,7 @@ export default function Audiobooks() {
   return (
     <div className="p-4 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><Headphones size={22} className="text-amber-400" /> Livres audio</h1>
+        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><Headphones size={22} className="text-amber-400" /> {title}</h1>
         {libraries && libraries.length > 1 && (
           <select value={library} onChange={e => setLibrary(e.target.value)} aria-label="Bibliothèque" className="h-11 bg-zinc-800 border border-zinc-700 rounded px-3 text-sm">
             {libraries.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}

@@ -71,7 +71,8 @@ export async function absAnyConfig(): Promise<AbsConfig | null> {
 
 export const audiobookshelfModule: ModuleDef = {
   id: 'audiobookshelf',
-  label: 'Livres audio',
+  label: 'Audiobookshelf',
+  product: { name: 'Audiobookshelf', url: 'https://www.audiobookshelf.org', logo: '/logos/audiobookshelf.svg' },
   description: 'Livres audio d\'un serveur Audiobookshelf, avec reprise par profil.',
   family: 'audiobooks',
   icon: 'headphones',

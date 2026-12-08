@@ -5,6 +5,7 @@ import { usePersistentDevice } from '../usePersistentDevice'
 import { Search, Loader2, AlertCircle, Play, X, Languages } from 'lucide-react'
 import IptvSeriesModal from '../components/IptvSeriesModal'
 import Toast from '../components/Toast'
+import { useModuleLabel } from '../useModules'
 
 const LANG_PREFS_KEY = 'iptv.languages.selected'  // partagé avec la page IPTV
 const COMMON_LANG_LABELS: Record<string, string> = {
@@ -36,6 +37,7 @@ function platformStyle(p: string) {
 }
 
 export default function Discover() {
+  const title = useModuleLabel('discover', 'Découvrir')
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [results, setResults] = useState<DiscoverItem[]>([])
@@ -156,7 +158,7 @@ export default function Discover() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3 flex-wrap">
-        <h1 className="text-2xl font-bold tracking-tight mr-auto">Découvrir</h1>
+        <h1 className="text-2xl font-bold tracking-tight mr-auto">{title}</h1>
 
         <div className="relative">
           <button

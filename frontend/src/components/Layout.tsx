@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Library, History, Film, Radio, Compass, Gamepad2, Joystick, ChevronLeft, ChevronRight, ShieldCheck, Headphones, Puzzle, Home, ListVideo, Sparkles, WandSparkles, Menu, Eye, EyeOff } from 'lucide-react'
-import { api, CATALOGS_CHANGED, type CatalogKey, type HubModule } from '../api'
+import { api, CATALOGS_CHANGED, type CatalogKey } from '../api'
+import { useModules, refreshModules as refreshModuleList } from '../useModules'
+import PoweredBy from './PoweredBy'
 import { useUser, initials } from '../UserContext'
 import { usePersistedState } from '../usePersistedState'
 import { useIsMobile } from '../useMediaQuery'
@@ -29,7 +31,10 @@ const MODULE_ICONS: Record<string, typeof Compass> = { compass: Compass, radio: 
 
 export default function Layout() {
   // Modules du registre qui ne font pas partie des catalogues d'origine (Livres audio…).
-  const [extraModules, setExtraModules] = useState<HubModule[]>([])
+  const allModules = useModules()
+  const extraModules = allModules.filter(m => !m.legacy && m.available)
+  // Nom choisi par l'admin pour un catalogue d'origine (sinon celui de la liste ci-dessus).
+  const labelOf = (key: string, fallback: string) => allModules.find(m => m.id === key)?.label ?? fallback
   const [modules, setModules] = useState<{ plex: boolean; iptv: boolean; discover: boolean; launchbox: boolean; games: boolean }>({ plex: false, iptv: false, discover: false, launchbox: false, games: true })
   const [inboxCount, setInboxCount] = useState(0)
   // Catalogues masqués (réglage global) + mode gestion qui révèle les masqués et
@@ -49,6 +54,9 @@ export default function Layout() {
   // Modules « immersifs » qui gèrent leur propre layout interne (sidebars latérales)
   const IMMERSIVE_PATHS = ['/catalog/iptv', '/catalog/plex', '/catalog/launchbox', '/catalog/games']
   const isImmersive = IMMERSIVE_PATHS.includes(location.pathname) || location.pathname.startsWith('/admin')
+
+  // Programme derrière le catalogue affiché, pour la mention en bas de page.
+  const currentProduct = allModules.find(m => m.product && (location.pathname === m.route || location.pathname.startsWith(m.route + '/')))?.product ?? null
 
   // Sur mobile, la sidebar est un drawer (toujours « étendue » dedans). Le mode
   // réduit (w-14) ne concerne que le desktop.
@@ -76,7 +84,7 @@ export default function Layout() {
       // plex = médiathèque Jellyfin ; Découvertes s'appuie encore sur le compte Plex.
       setModules({ plex: plex.connected, iptv: iptv.length > 0, discover: plexAccount.connected, launchbox: lbPlatforms.length > 0, games: true })
     })
-    api.modules.list().then(list => setExtraModules(list.filter(m => !m.legacy && m.available))).catch(() => { /* backend plus ancien : menu d'origine */ })
+    refreshModuleList()
   }, [])
 
   useEffect(() => { refreshModules() }, [location.pathname, refreshModules])
@@ -211,7 +219,7 @@ export default function Layout() {
               </div>
           }
 
-          {[...CATALOGS, ...extraModules.map(m => ({ key: m.id, label: m.label, to: m.route, icon: MODULE_ICONS[m.icon] ?? Puzzle }))].map(({ key, label, to, icon: Icon }) => {
+          {[...CATALOGS.map(c => ({ ...c, label: labelOf(c.key, c.label) })), ...extraModules.map(m => ({ key: m.id, label: m.label, to: m.route, icon: MODULE_ICONS[m.icon] ?? Puzzle }))].map(({ key, label, to, icon: Icon }) => {
             if (key in modules && !(modules as Record<string, boolean>)[key]) return null
             const isHidden = hiddenCatalogs.includes(key)
             // Un catalogue masqué ne réapparaît qu'en mode gestion, et seulement en
@@ -347,6 +355,11 @@ export default function Layout() {
         <main className={`flex-1 ${isImmersive ? 'overflow-hidden' : 'overflow-y-auto p-4 md:p-6'}`}>
           <Outlet />
         </main>
+        {currentProduct && (
+          <div className="shrink-0 h-7 px-4 border-t border-zinc-800/70 bg-zinc-950 flex items-center justify-end">
+            <PoweredBy product={currentProduct} />
+          </div>
+        )}
       </div>
 
       {/* Contrôle média ancré à droite (panneau vertical riche) */}

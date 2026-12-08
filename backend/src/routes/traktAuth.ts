@@ -44,7 +44,7 @@ async function getAccessToken(userId: number): Promise<string | null> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
     body: JSON.stringify({
-      refresh_token: row.refresh_token, client_id: cfg.client_id, client_secret: cfg.client_secret,
+      refresh_token: row.refresh_token, client_id: cfg.client_id, ...(cfg.client_secret ? { client_secret: cfg.client_secret } : {}),
       redirect_uri: 'urn:ietf:wg:oauth:2.0:oob', grant_type: 'refresh_token',
     }),
   })
@@ -144,7 +144,7 @@ router.post('/auth/device/poll', async (req, res) => {
   if (!cfg) return res.json({ status: 'error' })
   const r = await fetch(`${TRAKT_API}/oauth/device/token`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
-    body: JSON.stringify({ code: parsed.data.device_code, client_id: cfg.client_id, client_secret: cfg.client_secret }),
+    body: JSON.stringify({ code: parsed.data.device_code, client_id: cfg.client_id, ...(cfg.client_secret ? { client_secret: cfg.client_secret } : {}) }),
   })
   if (r.status === 400) return res.json({ status: 'pending' })
   if (r.status === 404) return res.json({ status: 'error' })

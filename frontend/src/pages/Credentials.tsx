@@ -140,7 +140,7 @@ export default function Credentials() {
                 />
               </div>
               <div>
-                <label className="text-xs text-zinc-500 block mb-1">Client Secret</label>
+                <label className="text-xs text-zinc-500 block mb-1">Client Secret (facultatif : les apps Trakt récentes n'en ont pas)</label>
                 <input
                   type="password" autoComplete="off"
                   className="w-full bg-zinc-800 border border-zinc-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-500"

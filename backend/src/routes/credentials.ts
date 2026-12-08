@@ -31,8 +31,8 @@ const CredentialSchema = z.object({
 
 // App Trakt du Hub : Client ID vérifié auprès de Trakt avant d'être gardé.
 async function traktAppError(data: Record<string, unknown>): Promise<string | null> {
-  const id = String(data.client_id ?? ''), secret = String(data.client_secret ?? '')
-  if (id.length < 20 || secret.length < 20) return 'Client ID et Client Secret requis (copiés depuis la page de ton app Trakt).'
+  const id = String(data.client_id ?? '')
+  if (id.length < 20) return 'Client ID requis (copié depuis la page de ton app Trakt). Le Client Secret est facultatif.'
   const check = await checkTraktClientId(id)
   if (check === 'invalid') return 'Trakt ne reconnaît pas ce Client ID. Vérifie-le sur app.trakt.tv/oauth/applications.'
   if (check === 'unreachable') return 'Trakt injoignable, réessaie dans un instant.'

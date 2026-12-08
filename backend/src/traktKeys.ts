@@ -6,13 +6,14 @@ import { db } from './db'
 // Source : credential « trakt_app » (Admin > Credentials), sinon l'environnement
 // TRAKT_CLIENT_ID / TRAKT_CLIENT_SECRET.
 
+// client_secret vide pour les apps Trakt récentes (PKCE) : Trakt n'en délivre plus.
 export interface TraktAppConfig { client_id: string; client_secret: string }
 
 export async function traktApp(): Promise<TraktAppConfig | null> {
   const { rows } = await db.execute("SELECT data FROM credentials WHERE type = 'trakt_app' ORDER BY id LIMIT 1")
   if (rows.length) {
     const data = JSON.parse((rows[0] as any).data as string)
-    if (data.client_id && data.client_secret) return { client_id: data.client_id, client_secret: data.client_secret }
+    if (data.client_id) return { client_id: data.client_id, client_secret: data.client_secret || '' }
   }
   const id = process.env.TRAKT_CLIENT_ID, secret = process.env.TRAKT_CLIENT_SECRET
   if (id && secret) return { client_id: id, client_secret: secret }

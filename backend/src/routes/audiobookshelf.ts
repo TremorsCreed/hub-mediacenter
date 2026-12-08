@@ -434,41 +434,47 @@ const GROUP_TTL_MS = 5 * 60 * 1000
 // Rang d'un tome : son numéro (0 compris, pour un prologue), les livres sans numéro à la fin.
 const seqNum = (v: string | null | undefined): number => { const n = parseFloat(v ?? ''); return Number.isFinite(n) ? n : 9999 }
 
-async function loadGroups(cfg: Cfg, library: string, kind: 'series' | 'collections'): Promise<Group[]> {
+type GroupKind = 'series' | 'collections' | 'playlists'
+const kindOf = (v: string): GroupKind | null => (v === 'series' || v === 'collections' || v === 'playlists' ? v : null)
+
+// Les listes de lecture ne passent pas par le cache : elles changent ici et dans l'app officielle.
+async function loadGroups(cfg: Cfg, library: string, kind: GroupKind): Promise<Group[]> {
   const ck = `${cfg.api_key}:${library}:${kind}`
-  const hit = groupCache.get(ck)
+  const hit = kind === 'playlists' ? undefined : groupCache.get(ck)
   if (hit && Date.now() - hit.at < GROUP_TTL_MS) return hit.groups
   const groups: Group[] = []
   for (let page = 0; page < 20; page++) {
     const r = await absJson<any>(cfg, `/api/libraries/${encodeURIComponent(library)}/${kind}?limit=100&page=${page}${kind === 'series' ? '&sort=name' : ''}`)
     const results: any[] = r.results ?? []
     for (const g of results) {
-      const books = (g.books ?? []).map((li: any) => summarize(li))
+      // Une liste de lecture range ses livres dans `items` (les épisodes de podcast sont ignorés).
+      const raw: any[] = kind === 'playlists' ? (g.items ?? []).filter((it: any) => it.libraryItem && !it.episodeId).map((it: any) => it.libraryItem) : (g.books ?? [])
+      const books = raw.map((li: any) => summarize(li))
       if (kind === 'series') books.sort((a: any, b: any) => seqNum(a.sequence) - seqNum(b.sequence) || a.title.localeCompare(b.title))
       groups.push({ id: String(g.id), name: String(g.name ?? 'Sans nom'), description: String(g.description ?? '').replace(/<[^>]+>/g, ' ').trim(), books })
     }
     if (results.length < 100 || groups.length >= Number(r.total ?? 0)) break
   }
-  groupCache.set(ck, { at: Date.now(), groups })
+  if (kind !== 'playlists') groupCache.set(ck, { at: Date.now(), groups })
   return groups
 }
 
 // GET /groups/:kind?library= : séries ou collections, avec nombre de livres et couverture.
 router.get('/groups/:kind', async (req, res) => {
   const cfg = await cfgOr409(req, res); if (!cfg) return
-  const kind = req.params.kind === 'collections' ? 'collections' : req.params.kind === 'series' ? 'series' : null
+  const kind = kindOf(req.params.kind)
   const library = String(req.query.library ?? '')
   if (!kind || !library) return res.status(400).json({ error: 'Demande incomplète.' })
   try {
     const groups = await loadGroups(cfg, library, kind)
-    res.json(groups.filter(g => g.books.length > 0).map(g => ({ id: g.id, name: g.name, count: g.books.length, cover_id: g.books[0].id, duration_s: g.books.reduce((t, b) => t + b.duration_s, 0) })))
+    res.json(groups.filter(g => g.books.length > 0).map(g => ({ id: g.id, name: g.name, count: g.books.length, cover_id: g.books[0].id, duration_s: g.books.reduce((t, b) => t + b.duration_s, 0), ...(kind === 'playlists' ? { book_ids: g.books.map(b => b.id) } : {}) })))
   } catch (e) { fail(res, e) }
 })
 
 // GET /groups/:kind/:id?library= : les livres d'une série (dans l'ordre des tomes) ou d'une collection.
 router.get('/groups/:kind/:id', async (req, res) => {
   const cfg = await cfgOr409(req, res); if (!cfg) return
-  const kind = req.params.kind === 'collections' ? 'collections' : req.params.kind === 'series' ? 'series' : null
+  const kind = kindOf(req.params.kind)
   const library = String(req.query.library ?? '')
   if (!kind || !library) return res.status(400).json({ error: 'Demande incomplète.' })
   try {
@@ -476,6 +482,42 @@ router.get('/groups/:kind/:id', async (req, res) => {
     if (!g) return res.status(404).json({ error: 'Introuvable.' })
     const progress = await progressMap(uid(req))
     res.json({ id: g.id, name: g.name, description: g.description, books: g.books.map(b => ({ ...b, progress: progress[b.id] ?? null })) })
+  } catch (e) { fail(res, e) }
+})
+
+// ── Listes de lecture ────────────────────────────────────────────────────────
+// Celles du compte Audiobookshelf relié au profil. Le Hub n'en garde aucune copie :
+// chaque changement est écrit là-bas, l'app officielle voit donc la même chose.
+
+// POST /playlists { library, name, item_id } : crée une liste avec son premier livre.
+router.post('/playlists', async (req, res) => {
+  const cfg = await cfgOr409(req, res); if (!cfg) return
+  const library = String(req.body?.library ?? ''), item = String(req.body?.item_id ?? '')
+  const name = String(req.body?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
+  if (!library || !item || !name) return res.status(400).json({ error: 'Il faut un nom et un livre.' })
+  try {
+    const pl = await absJson<any>(cfg, '/api/playlists', { method: 'POST', body: { libraryId: library, name, items: [{ libraryItemId: item }] } })
+    res.json({ ok: true, id: String(pl.id ?? '') })
+  } catch (e) { fail(res, e) }
+})
+
+// POST /playlists/:id/items { item_id } : ajoute un livre à une liste.
+router.post('/playlists/:id/items', async (req, res) => {
+  const cfg = await cfgOr409(req, res); if (!cfg) return
+  const item = String(req.body?.item_id ?? '')
+  if (!item) return res.status(400).json({ error: 'Livre manquant.' })
+  try {
+    await absJson(cfg, `/api/playlists/${encodeURIComponent(req.params.id)}/item`, { method: 'POST', body: { libraryItemId: item } })
+    res.json({ ok: true })
+  } catch (e) { fail(res, e) }
+})
+
+// DELETE /playlists/:id/items/:itemId : retire un livre. Audiobookshelf supprime une liste devenue vide.
+router.delete('/playlists/:id/items/:itemId', async (req, res) => {
+  const cfg = await cfgOr409(req, res); if (!cfg) return
+  try {
+    await absJson(cfg, `/api/playlists/${encodeURIComponent(req.params.id)}/item/${encodeURIComponent(req.params.itemId)}`, { method: 'DELETE' })
+    res.json({ ok: true })
   } catch (e) { fail(res, e) }
 })
 

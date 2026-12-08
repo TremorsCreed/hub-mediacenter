@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, ArrowLeft, Headphones, Loader2, Pause, Play, RotateCcw, RotateCw, Search, Tv, X } from 'lucide-react'
+import { AlertCircle, ArrowLeft, Check, Headphones, ListMusic, Loader2, Pause, Play, Plus, RotateCcw, RotateCw, Search, Tv, X } from 'lucide-react'
 import { api, absCoverUrl, playbackTargets, AbsBook, AbsBookSummary, AbsGroup, AbsGroupKind, Device } from '../api'
 import { useCurrentDeviceId } from '../usePersistentDevice'
 import { useModalA11y } from '../useModalA11y'
@@ -49,7 +49,7 @@ function GroupTile({ g, onOpen }: { g: AbsGroup; onOpen: () => void }) {
 // ── Lecteur dans la page ─────────────────────────────────────────────────────
 // Un livre peut tenir en plusieurs fichiers : le lecteur enchaîne les pistes et
 // raisonne en position globale (début de la piste + position dans la piste).
-function Player({ book, startAt, onClose, onProgress }: { book: AbsBook; startAt: number; onClose: () => void; onProgress: () => void }) {
+function Player({ book, startAt, onClose, onProgress, onFinished }: { book: AbsBook; startAt: number; onClose: () => void; onProgress: () => void; onFinished?: () => void }) {
   const audio = useRef<HTMLAudioElement>(null)
   const pendingSeek = useRef<number | null>(null)
   const lastSave = useRef(0)
@@ -125,7 +125,7 @@ function Player({ book, startAt, onClose, onProgress }: { book: AbsBook; startAt
         onPause={() => { setPlaying(false); save(posRef.current) }}
         onEnded={() => {
           if (idx < book.tracks.length - 1) seekTo(book.tracks[idx + 1].start_s)
-          else { setPlaying(false); save(total, true) }
+          else { setPlaying(false); save(total, true); onFinished?.() }
         }}
         onError={() => { setPlaying(false); setErr('Lecture impossible : le serveur de livres audio ne répond pas, ou le lien a expiré. Rouvre le livre.') }}
       />
@@ -159,7 +159,59 @@ function Player({ book, startAt, onClose, onProgress }: { book: AbsBook; startAt
 }
 
 // ── Fiche d'un livre ─────────────────────────────────────────────────────────
-function BookSheet({ id, device, onClose, onListen }: { id: string; device: Device | null; onClose: () => void; onListen: (b: AbsBook, at: number) => void }) {
+// Listes de lecture du compte : coche celles qui contiennent le livre, en crée une.
+function BookLists({ bookId, library, onChanged }: { bookId: string; library: string; onChanged: () => void }) {
+  const [lists, setLists] = useState<AbsGroup[] | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const load = useCallback(() => api.abs.groups('playlists', library).then(setLists).catch(e => { setLists([]); setErr(e.message) }), [library])
+  useEffect(() => { load() }, [load])
+
+  const run = async (key: string, fn: () => Promise<unknown>) => {
+    setBusy(key); setErr(null)
+    try { await fn(); await load(); onChanged() }
+    catch (e: any) { setErr(e.message || 'Changement impossible.') }
+    finally { setBusy(null) }
+  }
+  const create = () => { const n = name.trim(); if (n) run('new', async () => { await api.abs.createPlaylist(library, n, bookId); setName('') }) }
+
+  return (
+    <div className="pt-3 border-t border-zinc-800 space-y-2">
+      <h3 className="text-xs uppercase tracking-wider text-zinc-500 flex items-center gap-1.5"><ListMusic size={12} aria-hidden /> Mes listes</h3>
+      {!lists && <p className="text-xs text-zinc-500">Chargement…</p>}
+      {lists && (
+        <div className="flex flex-wrap gap-2">
+          {lists.map(l => {
+            const inList = !!l.book_ids?.includes(bookId)
+            return (
+              <button
+                key={l.id}
+                disabled={busy !== null}
+                aria-pressed={inList}
+                title={inList ? (l.count === 1 ? 'Retirer (la liste, vide, sera supprimée)' : 'Retirer de la liste') : 'Ajouter à la liste'}
+                onClick={() => run(l.id, () => inList ? api.abs.removeFromPlaylist(l.id, bookId) : api.abs.addToPlaylist(l.id, bookId))}
+                className={`h-11 px-3 rounded border text-sm flex items-center gap-1.5 disabled:opacity-40 ${inList ? 'border-amber-500/60 text-amber-300' : 'border-zinc-700 text-zinc-300 hover:text-white'}`}
+              >
+                {busy === l.id ? <Loader2 size={13} className="animate-spin" /> : inList ? <Check size={13} /> : <Plus size={13} />} {l.name}
+              </button>
+            )
+          })}
+          <form onSubmit={e => { e.preventDefault(); create() }} className="flex gap-2">
+            <label className="sr-only" htmlFor="abs-new-list">Nom d'une nouvelle liste</label>
+            <input id="abs-new-list" value={name} onChange={e => setName(e.target.value)} maxLength={80} placeholder="Nouvelle liste" className="h-11 w-40 bg-zinc-800 border border-zinc-700 rounded px-3 text-sm focus:outline-none focus:border-zinc-500" />
+            <button type="submit" disabled={busy !== null || !name.trim()} className="h-11 px-3 rounded bg-zinc-800 hover:bg-zinc-700 text-sm disabled:opacity-40 flex items-center gap-1.5">
+              {busy === 'new' ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />} Créer
+            </button>
+          </form>
+        </div>
+      )}
+      {err && <p role="alert" className="text-xs text-red-400">{err}</p>}
+    </div>
+  )
+}
+
+function BookSheet({ id, device, library, onClose, onListen, onListsChanged }: { id: string; device: Device | null; library: string; onClose: () => void; onListen: (b: AbsBook, at: number) => void; onListsChanged: () => void }) {
   const ref = useModalA11y(true, onClose)
   const [book, setBook] = useState<AbsBook | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -223,6 +275,7 @@ function BookSheet({ id, device, onClose, onListen }: { id: string; device: Devi
             )}
             {sent && <p role="status" className={`text-xs ${sent.ok ? 'text-emerald-400' : 'text-red-400'}`}>{sent.text}</p>}
             {book.description && <p className="text-sm text-zinc-400 leading-relaxed whitespace-pre-line">{book.description}</p>}
+            {library && <BookLists bookId={book.id} library={library} onChanged={onListsChanged} />}
           </div>
         )}
       </div>
@@ -249,7 +302,9 @@ export default function Audiobooks() {
   // Onglet courant, liste des séries ou collections, et groupe ouvert.
   const [tab, setTab] = useState<'books' | AbsGroupKind>('books')
   const [groups, setGroups] = useState<AbsGroup[] | null>(null)
-  const [group, setGroup] = useState<{ kind: AbsGroupKind; name: string; description: string; books: AbsBookSummary[] } | null>(null)
+  const [group, setGroup] = useState<{ kind: AbsGroupKind; id: string; name: string; description: string; books: AbsBookSummary[] } | null>(null)
+  // Livres qui suivent celui en cours, quand on écoute une liste entière.
+  const [queue, setQueue] = useState<string[]>([])
   const deviceId = useCurrentDeviceId()
   const device = playbackTargets(devices).find(d => d.id === deviceId) ?? null
 
@@ -288,7 +343,28 @@ export default function Audiobooks() {
   }, [tab, library])
 
   const openGroup = (kind: AbsGroupKind, g: AbsGroup) => {
-    api.abs.group(kind, g.id, library).then(r => setGroup({ kind, name: r.name, description: r.description, books: r.books })).catch(explain)
+    api.abs.group(kind, g.id, library).then(r => setGroup({ kind, id: g.id, name: r.name, description: r.description, books: r.books })).catch(explain)
+  }
+
+  // Lance un livre à sa reprise ; `rest` = la suite de la liste.
+  const startBook = (id: string, rest: string[]) => {
+    api.abs.book(id).then(book => {
+      const p = book.progress
+      setQueue(rest)
+      setPlaying({ book, at: p && !p.finished && p.current_s > 30 ? p.current_s : 0 })
+    }).catch(explain)
+  }
+  // Écouter une liste : on part du premier livre pas encore fini.
+  const playList = (books: AbsBookSummary[]) => {
+    const ids = books.map(b => b.id)
+    const first = Math.max(0, books.findIndex(b => !b.progress?.finished))
+    startBook(ids[first], ids.slice(first + 1))
+  }
+  // Une liste a changé depuis la fiche d'un livre : on rafraîchit ce qui est affiché.
+  const listsChanged = () => {
+    if (tab !== 'playlists') return
+    api.abs.groups('playlists', library).then(setGroups).catch(() => {})
+    if (group) api.abs.group('playlists', group.id, library).then(r => setGroup({ ...group, name: r.name, description: r.description, books: r.books })).catch(() => setGroup(null))
   }
 
   const more = async () => {
@@ -322,7 +398,7 @@ export default function Audiobooks() {
       )}
 
       <div role="tablist" aria-label="Affichage" className="flex gap-1 border-b border-zinc-800">
-        {([['books', 'Livres'], ['series', 'Séries'], ['collections', 'Collections']] as const).map(([k, label]) => (
+        {([['books', 'Livres'], ['series', 'Séries'], ['collections', 'Collections'], ['playlists', 'Listes']] as const).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`h-11 px-4 text-sm border-b-2 -mb-px transition-colors ${tab === k ? 'border-amber-500 text-white' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}>
             {label}
           </button>
@@ -334,7 +410,7 @@ export default function Audiobooks() {
           {!groups && !err && <p className="text-sm text-zinc-500 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Chargement…</p>}
           {groups && groups.length === 0 && !err && (
             <p className="text-sm text-zinc-500">
-              {tab === 'series' ? 'Aucune série dans cette bibliothèque. Les séries viennent des informations des livres dans Audiobookshelf.' : 'Aucune collection visible pour ce compte. Les collections se créent dans Audiobookshelf.'}
+              {tab === 'series' ? 'Aucune série dans cette bibliothèque. Les séries viennent des informations des livres dans Audiobookshelf.' : tab === 'collections' ? 'Aucune collection visible pour ce compte. Les collections se créent dans Audiobookshelf.' : 'Aucune liste pour ce compte. Ouvre un livre et crée ta première liste depuis sa fiche : elle apparaîtra aussi dans Audiobookshelf.'}
             </p>
           )}
           <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8 gap-3">
@@ -346,10 +422,15 @@ export default function Audiobooks() {
       {tab !== 'books' && group && (
         <section className="space-y-3">
           <button onClick={() => setGroup(null)} className="h-11 flex items-center gap-1.5 text-sm text-zinc-400 hover:text-white">
-            <ArrowLeft size={15} /> {group.kind === 'series' ? 'Toutes les séries' : 'Toutes les collections'}
+            <ArrowLeft size={15} /> {group.kind === 'series' ? 'Toutes les séries' : group.kind === 'collections' ? 'Toutes les collections' : 'Toutes les listes'}
           </button>
           <h2 className="text-lg font-bold">{group.name} <span className="text-sm font-normal text-zinc-500">· {group.books.length} livre{group.books.length > 1 ? 's' : ''}</span></h2>
           {group.description && <p className="text-sm text-zinc-400 max-w-3xl">{group.description}</p>}
+          {group.kind === 'playlists' && group.books.length > 0 && (
+            <button onClick={() => playList(group.books)} className="flex items-center gap-2 h-11 px-4 rounded bg-amber-500 hover:bg-amber-400 text-black text-sm font-medium">
+              <Play size={15} /> Écouter la liste
+            </button>
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8 gap-3">
             {group.books.map(b => <BookTile key={b.id} b={b} showTome={group.kind === 'series'} onOpen={() => setOpenId(b.id)} />)}
           </div>
@@ -383,8 +464,8 @@ export default function Audiobooks() {
         )}
       </section>}
 
-      {openId && <BookSheet id={openId} device={device} onClose={() => setOpenId(null)} onListen={(book, at) => { setPlaying({ book, at }); setOpenId(null) }} />}
-      {playing && <Player key={playing.book.id + ':' + playing.at} book={playing.book} startAt={playing.at} onClose={() => { setPlaying(null); loadRecent() }} onProgress={loadRecent} />}
+      {openId && <BookSheet id={openId} device={device} library={library} onClose={() => setOpenId(null)} onListsChanged={listsChanged} onListen={(book, at) => { setQueue([]); setPlaying({ book, at }); setOpenId(null) }} />}
+      {playing && <Player key={playing.book.id + ':' + playing.at} book={playing.book} startAt={playing.at} onClose={() => { setPlaying(null); setQueue([]); loadRecent() }} onProgress={loadRecent} onFinished={() => { if (queue.length) startBook(queue[0], queue.slice(1)) }} />}
     </div>
   )
 }

@@ -50,8 +50,8 @@ export interface AdminModule {
 // ── Livres audio (module Audiobookshelf) ─────────────────────────────────────
 export interface AbsProgress { current_s: number; duration_s: number; finished: boolean; updated_at: number }
 export interface AbsBookSummary { id: string; title: string; author: string; series: string | null; sequence?: string | null; duration_s: number; progress: AbsProgress | null }
-export type AbsGroupKind = 'series' | 'collections'
-export interface AbsGroup { id: string; name: string; count: number; cover_id: string; duration_s: number }
+export type AbsGroupKind = 'series' | 'collections' | 'playlists'
+export interface AbsGroup { id: string; name: string; count: number; cover_id: string; duration_s: number; book_ids?: string[] }
 export interface AbsTrack { index: number; start_s: number; duration_s: number; title: string; url: string }
 export interface AbsBook extends AbsBookSummary {
   narrator: string; description: string; year: string | null
@@ -1007,6 +1007,9 @@ export const api = {
     group: (kind: AbsGroupKind, id: string, library: string) =>
       get<{ id: string; name: string; description: string; books: AbsBookSummary[] }>(`/audiobookshelf/groups/${kind}/${encodeURIComponent(id)}?library=${encodeURIComponent(library)}`),
     book: (id: string) => get<AbsBook>(`/audiobookshelf/items/${encodeURIComponent(id)}`),
+    createPlaylist: (library: string, name: string, item_id: string) => post<{ ok: boolean; id: string }>('/audiobookshelf/playlists', { library, name, item_id }),
+    addToPlaylist: (id: string, item_id: string) => post<{ ok: boolean }>(`/audiobookshelf/playlists/${encodeURIComponent(id)}/items`, { item_id }),
+    removeFromPlaylist: (id: string, item_id: string) => del<{ ok: boolean }>(`/audiobookshelf/playlists/${encodeURIComponent(id)}/items/${encodeURIComponent(item_id)}`),
     saveProgress: (id: string, current_s: number, duration_s: number, finished = false) =>
       put<{ ok: boolean; finished: boolean; synced: boolean }>(`/audiobookshelf/progress/${encodeURIComponent(id)}`, { current_s, duration_s, finished }),
     playOn: (id: string, device_id: string, from_start = false) =>

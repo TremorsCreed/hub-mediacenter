@@ -163,7 +163,7 @@ router.delete('/devices/stale', async (_req, res) => {
 
 // ── Page Système : sauvegarde et maintenance ─────────────────────────────────
 
-const SECRET_KEYS = new Set(['pass', 'password', 'client_secret', 'api_key', 'xtream_pass', 'pin_hash', 'auth_token', 'parked_token', 'access_token', 'refresh_token', 'nfc_token', 'stream_secret'])
+const SECRET_KEYS = new Set(['pass', 'password', 'client_secret', 'api_key', 'xtream_pass', 'pin_hash', 'auth_token', 'parked_token', 'access_token', 'refresh_token', 'nfc_token', 'stream_secret', 'token'])
 // Retire les secrets d'une ligne (y compris dans une colonne JSON), en gardant la trace
 // qu'il y en avait un : la sauvegarde sert à reconstruire la configuration, pas à
 // transporter des mots de passe.

@@ -10,7 +10,7 @@ import { db } from '../db'
 // ici en « legacy » : le registre connaît leur place dans le menu, mais leurs réglages
 // et leur état vivent encore dans leur code d'origine. Ils migreront un par un.
 
-export type ModuleFamily = 'video' | 'live' | 'music' | 'games' | 'audiobooks' | 'discovery'
+export type ModuleFamily = 'video' | 'live' | 'music' | 'games' | 'audiobooks' | 'discovery' | 'home'
 export type ModuleState = 'ok' | 'warn' | 'ko' | 'off'
 
 export interface ModuleField {
@@ -28,7 +28,7 @@ export interface ModuleDef {
   description: string
   family: ModuleFamily
   icon: string            // nom d'icône connu de l'écran (lucide)
-  route: string           // page du catalogue
+  route: string           // page du catalogue ; vide pour un module qui n'en a pas (pont, service)
   // Programme dont le module affiche le contenu (mention « Propulsé par » + logo).
   product?: { name: string; url: string; logo?: string }
   legacy?: boolean        // réglages et disponibilité encore gérés hors du registre

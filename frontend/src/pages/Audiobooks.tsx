@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { AlertCircle, ArrowLeft, Check, Headphones, ListMusic, Loader2, Pause, Play, Plus, RotateCcw, RotateCw, Search, Tv, X } from 'lucide-react'
+import { AlertCircle, ArrowLeft, Check, Headphones, ListMusic, Loader2, Pause, Play, Plus, RotateCcw, RotateCw, Search, Speaker, Tv, X } from 'lucide-react'
 import { api, absCoverUrl, playbackTargets, AbsBook, AbsBookSummary, AbsGroup, AbsGroupKind, Device } from '../api'
 import { useCurrentDeviceId } from '../usePersistentDevice'
 import { useModalA11y } from '../useModalA11y'
 import { useModuleLabel } from '../useModules'
+import { usePersistedState } from '../usePersistedState'
 
 // « 3 h 12 », « 47 min », et pour le lecteur « 1:02:07 ».
 const human = (s: number) => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min` }
@@ -217,6 +218,20 @@ function BookSheet({ id, device, library, onClose, onListen, onListsChanged }: {
   const [err, setErr] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState<{ ok: boolean; text: string } | null>(null)
+  // Enceintes Echo vues par Home Assistant (liste vide si le module n'est pas branché).
+  const [echos, setEchos] = useState<{ entity_id: string; name: string; online: boolean }[]>([])
+  const [echo, setEcho] = usePersistedState<string>('hub.abs.echo', '')
+  useEffect(() => { api.abs.echoPlayers().then(setEchos).catch(() => setEchos([])) }, [])
+  const echoTarget = echos.find(e => e.entity_id === echo) ?? echos.find(e => e.online) ?? null
+  const sendEcho = async () => {
+    if (!book || !echoTarget) return
+    setSending(true); setSent(null)
+    try {
+      const r = await api.abs.sendToEcho(book.id, echoTarget.entity_id)
+      setSent({ ok: true, text: `Demande passée à ${r.device} : « Alexa, ${r.phrase} ». Si rien ne démarre, la skill n'a pas reconnu le titre.` })
+    } catch (e: any) { setSent({ ok: false, text: e.message || 'Envoi impossible.' }) }
+    finally { setSending(false) }
+  }
   useEffect(() => { setBook(null); setErr(null); api.abs.book(id).then(setBook).catch(e => setErr(e.message)) }, [id])
 
   const resume = book?.progress && !book.progress.finished && book.progress.current_s > 30 ? book.progress.current_s : 0
@@ -271,6 +286,17 @@ function BookSheet({ id, device, library, onClose, onListen, onListsChanged }: {
                 ) : (
                   <p className="text-xs text-zinc-500 self-center">Choisis un appareil dans la barre du bas pour écouter sur la TV.</p>
                 )}
+              </div>
+            )}
+            {book.tracks.length > 0 && echos.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="abs-echo" className="sr-only">Enceinte Echo</label>
+                <select id="abs-echo" value={echoTarget?.entity_id ?? ''} onChange={e => setEcho(e.target.value)} className="h-11 max-w-[14rem] bg-zinc-800 border border-zinc-700 rounded px-3 text-sm">
+                  {echos.map(e => <option key={e.entity_id} value={e.entity_id} disabled={!e.online}>{e.name}{e.online ? '' : ' (hors ligne)'}</option>)}
+                </select>
+                <button onClick={sendEcho} disabled={sending || !echoTarget?.online} className="flex items-center gap-2 h-11 px-4 rounded bg-zinc-800 hover:bg-zinc-700 text-sm disabled:opacity-40">
+                  {sending ? <Loader2 size={15} className="animate-spin" /> : <Speaker size={15} />} Envoyer sur l'Echo
+                </button>
               </div>
             )}
             {sent && <p role="status" className={`text-xs ${sent.ok ? 'text-emerald-400' : 'text-red-400'}`}>{sent.text}</p>}

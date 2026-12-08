@@ -1,3 +1,4 @@
+import { haConfig, haEchoPlayers, haSay, HaError } from '../modules/homeassistant'
 import { Router } from 'express'
 import { createHmac, timingSafeEqual } from 'crypto'
 import { Readable } from 'stream'
@@ -346,6 +347,31 @@ router.put('/progress/:id', async (req, res) => {
 
 // POST /items/:id/play { device_id, from_start? } : envoie le livre à l'agent de l'appareil,
 // qui l'ouvre dans son lecteur de flux à la position du profil.
+// POST /items/:id/echo { entity_id } : fait dire à un Echo « demande à <skill> de lire <titre> ».
+// C'est la skill Alexa qui lit ensuite le livre ; le Hub ne fait que passer la demande
+// par Home Assistant, et ne sait donc pas si l'Echo a compris.
+router.post('/items/:id/echo', async (req, res) => {
+  const cfg = await cfgOr409(req, res); if (!cfg) return
+  const ha = await haConfig()
+  if (!ha) return res.status(409).json({ error: 'Le module Home Assistant est éteint ou incomplet (Admin > Modules).' })
+  const entity = String(req.body?.entity_id ?? '')
+  try {
+    const player = (await haEchoPlayers(ha)).find(p => p.entity_id === entity)
+    if (!player) return res.status(404).json({ error: 'Echo inconnu de Home Assistant.' })
+    if (!player.online) return res.status(503).json({ error: `${player.name} est hors ligne.` })
+    const book = await loadBook(cfg, req.params.id)
+    // Titre tel qu'on le dirait : sans parenthèses, sous-titre ni ponctuation.
+    const spoken = book.title.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/ [-:–] /)[0].replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim()
+    const phrase = `demande à ${ha.skill_name} de lire ${spoken || book.title}`
+    await haSay(ha, entity, phrase)
+    console.log(`[abs] « ${phrase} » envoyé à ${player.name}`)
+    res.json({ ok: true, device: player.name, phrase })
+  } catch (e) {
+    if (e instanceof HaError) return res.status(e.status).json({ error: e.message })
+    fail(res, e)
+  }
+})
+
 router.post('/items/:id/play', async (req, res) => {
   const cfg = await cfgOr409(req, res); if (!cfg) return
   const deviceId = String(req.body?.device_id ?? '')

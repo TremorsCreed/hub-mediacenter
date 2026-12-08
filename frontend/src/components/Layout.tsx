@@ -31,7 +31,7 @@ const MODULE_ICONS: Record<string, typeof Compass> = { compass: Compass, radio: 
 export default function Layout() {
   // Modules du registre qui ne font pas partie des catalogues d'origine (Livres audio…).
   const allModules = useModules()
-  const extraModules = allModules.filter(m => !m.legacy && m.available)
+  const extraModules = allModules.filter(m => !m.legacy && m.available && m.route)
   // Nom choisi par l'admin pour un catalogue d'origine (sinon celui de la liste ci-dessus).
   const labelOf = (key: string, fallback: string) => allModules.find(m => m.id === key)?.label ?? fallback
   const [modules, setModules] = useState<{ plex: boolean; iptv: boolean; discover: boolean; launchbox: boolean }>({ plex: false, iptv: false, discover: false, launchbox: false })
@@ -55,7 +55,7 @@ export default function Layout() {
   const isImmersive = IMMERSIVE_PATHS.includes(location.pathname) || location.pathname.startsWith('/admin')
 
   // Programme derrière le catalogue affiché, pour la mention en bas de page.
-  const currentProduct = allModules.find(m => m.product && (location.pathname === m.route || location.pathname.startsWith(m.route + '/')))?.product ?? null
+  const currentProduct = allModules.find(m => m.product && m.route && (location.pathname === m.route || location.pathname.startsWith(m.route + '/')))?.product ?? null
 
   // Sur mobile, la sidebar est un drawer (toujours « étendue » dedans). Le mode
   // réduit (w-14) ne concerne que le desktop.

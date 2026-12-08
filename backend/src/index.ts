@@ -31,6 +31,7 @@ import modulesRouter from './routes/modules'
 import audiobookshelfRouter, { initAudiobookshelf } from './routes/audiobookshelf'
 import { initModules } from './modules/registry'
 import { initRomm } from './modules/romm'
+import homeAssistantRouter from './routes/homeassistant'
 import llmRouter from './routes/llm'
 import settingsRouter from './routes/settings'
 import catalogsRouter from './routes/catalogs'
@@ -94,6 +95,7 @@ app.use('/api/launchbox', launchboxRouter)
 app.use('/api/artwork', artworkRouter)
 app.use('/api/apps', appsRouter)
 app.use('/api/games', gamesRouter)
+app.use('/api/homeassistant', homeAssistantRouter)
 app.use('/api/frontstation', frontstationRouter)
 app.use('/api/reco', recoRouter)
 app.use('/api/admin', requireAdmin, adminRouter)

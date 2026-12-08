@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, CheckCircle2, ChevronDown, Loader2, Save, Trash2, Zap, Compass, Radio, Film, Gamepad2, Joystick, Headphones, Puzzle } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ChevronDown, Loader2, Save, Trash2, Zap, Compass, Radio, Film, Gamepad2, Joystick, Headphones, House, Puzzle } from 'lucide-react'
 import { api, AdminModule, CATALOGS_CHANGED } from '../api'
 import PoweredBy from '../components/PoweredBy'
 
-const ICONS: Record<string, typeof Puzzle> = { compass: Compass, radio: Radio, film: Film, gamepad: Gamepad2, joystick: Joystick, headphones: Headphones }
-const FAMILY: Record<string, string> = { video: 'Vidéo', live: 'TV en direct', music: 'Musique', games: 'Jeux', audiobooks: 'Livres audio', discovery: 'Découverte' }
+const ICONS: Record<string, typeof Puzzle> = { compass: Compass, radio: Radio, film: Film, gamepad: Gamepad2, joystick: Joystick, headphones: Headphones, house: House }
+const FAMILY: Record<string, string> = { video: 'Vidéo', live: 'TV en direct', music: 'Musique', games: 'Jeux', audiobooks: 'Livres audio', discovery: 'Découverte', home: 'Maison' }
 
 const INPUT = 'w-full h-11 bg-zinc-800 border border-zinc-700 rounded px-3 text-sm focus:outline-none focus:border-zinc-500'
 const BTN = 'flex items-center justify-center gap-1.5 h-11 px-3 text-sm rounded transition-colors disabled:opacity-40'

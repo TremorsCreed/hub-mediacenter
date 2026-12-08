@@ -431,6 +431,9 @@ interface Group { id: string; name: string; description: string; books: ReturnTy
 const groupCache = new Map<string, { at: number; groups: Group[] }>()
 const GROUP_TTL_MS = 5 * 60 * 1000
 
+// Rang d'un tome : son numéro (0 compris, pour un prologue), les livres sans numéro à la fin.
+const seqNum = (v: string | null | undefined): number => { const n = parseFloat(v ?? ''); return Number.isFinite(n) ? n : 9999 }
+
 async function loadGroups(cfg: Cfg, library: string, kind: 'series' | 'collections'): Promise<Group[]> {
   const ck = `${cfg.api_key}:${library}:${kind}`
   const hit = groupCache.get(ck)
@@ -441,7 +444,7 @@ async function loadGroups(cfg: Cfg, library: string, kind: 'series' | 'collectio
     const results: any[] = r.results ?? []
     for (const g of results) {
       const books = (g.books ?? []).map((li: any) => summarize(li))
-      if (kind === 'series') books.sort((a: any, b: any) => (parseFloat(a.sequence ?? '') || 9999) - (parseFloat(b.sequence ?? '') || 9999) || a.title.localeCompare(b.title))
+      if (kind === 'series') books.sort((a: any, b: any) => seqNum(a.sequence) - seqNum(b.sequence) || a.title.localeCompare(b.title))
       groups.push({ id: String(g.id), name: String(g.name ?? 'Sans nom'), description: String(g.description ?? '').replace(/<[^>]+>/g, ' ').trim(), books })
     }
     if (results.length < 100 || groups.length >= Number(r.total ?? 0)) break

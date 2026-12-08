@@ -3,7 +3,7 @@ import cors from 'cors'
 import http from 'http'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { initDb } from './db'
+import { initDb, db } from './db'
 import { setupWebSocket } from './ws'
 import devicesRouter from './routes/devices'
 import discoverRouter from './routes/discover'
@@ -35,7 +35,8 @@ import appsRouter from './routes/apps'
 import gamesRouter from './routes/games'
 import frontstationRouter from './routes/frontstation'
 import recoRouter from './routes/reco'
-import { attachUser, requireAdmin } from './auth'
+import adminRouter from './routes/admin'
+import { attachUser, requireAdmin, restoreAdminSessions } from './auth'
 import { preloadAll as preloadIptvVod, hydrate as hydrateIptvCache, loadRefreshSetting as loadIptvRefreshSetting } from './iptvVodCache'
 import { backfillWorks } from './migrations/backfillWorks'
 import { startReminderChecker } from './epgReminders'
@@ -87,12 +88,21 @@ app.use('/api/apps', appsRouter)
 app.use('/api/games', gamesRouter)
 app.use('/api/frontstation', frontstationRouter)
 app.use('/api/reco', recoRouter)
+app.use('/api/admin', requireAdmin, adminRouter)
 
 app.get('/health', (_req, res) => res.json({ ok: true, ts: Date.now() }))
 app.get('/api/version', (_req, res) => res.json(BUILD))
 
 async function start() {
   await initDb()
+  // Recharge les sessions admin encore valides (elles survivent ainsi au redéploiement).
+  await db.execute({ sql: 'DELETE FROM admin_sessions WHERE expires_at < ?', args: [Date.now()] }).catch(() => {})
+  await db.execute('SELECT token_hash, expires_at FROM admin_sessions')
+    .then(({ rows }) => restoreAdminSessions(rows as any, {
+      save: async (hash, exp) => { await db.execute({ sql: 'INSERT INTO admin_sessions (token_hash, expires_at) VALUES (?, ?) ON CONFLICT (token_hash) DO UPDATE SET expires_at = excluded.expires_at', args: [hash, exp] }) },
+      remove: async (hash) => { await db.execute({ sql: 'DELETE FROM admin_sessions WHERE token_hash = ?', args: [hash] }) },
+    }))
+    .catch(e => console.error('sessions admin non rechargées', e?.message))
   // Charge l'intervalle de rafraîchissement du catalogue IPTV (app_settings, défaut 24h).
   await loadIptvRefreshSetting().catch(() => {})
   // Réhydrate le cache IPTV (listes + catégories) depuis la base AVANT tout fetch :

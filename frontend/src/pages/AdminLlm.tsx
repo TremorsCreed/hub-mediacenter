@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, LlmConfig, LlmProvider, LlmQuota, LlmTestResult } from '../api'
-import { Brain, Plug, Zap, Trash2, Loader2, CheckCircle2, AlertCircle, Star, Gauge, RefreshCw } from 'lucide-react'
+import { Brain, Plug, Zap, Trash2, Loader2, CheckCircle2, AlertCircle, Star, Gauge, RefreshCw, ChevronDown } from 'lucide-react'
 
 // Métadonnées d'affichage par fournisseur. base_url surtout utile à Ollama (auto-hébergé).
 const PROVIDERS: { id: LlmProvider; label: string; note?: string; accent: string; modelHint: string; cloud: boolean; baseUrlHint?: string; keyHint?: string; hasQuota?: boolean }[] = [
@@ -89,6 +89,10 @@ function ProviderCard({
     finally { setTesting(false) }
   }
 
+  // null = suit l'état (ouvert si actif ou configuré) ; sinon le choix de l'utilisateur.
+  const [open, setOpen] = useState<boolean | null>(null)
+  const shown = open ?? (isActive || configured)
+
   const remove = async () => {
     if (!confirm(`Oublier la configuration ${meta.label} (clé comprise) ?`)) return
     setRemoving(true)
@@ -99,7 +103,13 @@ function ProviderCard({
 
   return (
     <div className={`bg-zinc-900 border rounded-lg p-4 space-y-3 ${isActive ? 'border-amber-500/60' : 'border-zinc-800'}`}>
-      <div className="flex items-center gap-2">
+      {/* En-tête cliquable : les fournisseurs non utilisés restent repliés. */}
+      <button
+        type="button"
+        onClick={() => setOpen(!shown)}
+        aria-expanded={shown}
+        className="w-full min-h-8 flex items-center gap-2 text-left"
+      >
         <Brain size={15} style={{ color: meta.accent }} />
         <span className="text-sm font-semibold">{meta.label}</span>
         {meta.note && <span className="text-[10px] text-zinc-600">{meta.note}</span>}
@@ -113,8 +123,10 @@ function ProviderCard({
             <CheckCircle2 size={10} /> Configuré
           </span>
         )}
-      </div>
+        <ChevronDown size={14} className={`text-zinc-500 shrink-0 transition-transform ${configured && !isActive ? '' : 'ml-auto'} ${shown ? 'rotate-180' : ''}`} aria-hidden />
+      </button>
 
+      {shown && (<div className="space-y-3">
       {meta.cloud && (
         <div>
           <label className="text-xs text-zinc-500 block mb-1">Clé API</label>
@@ -251,6 +263,7 @@ function ProviderCard({
           </button>
         )}
       </div>
+      </div>)}
     </div>
   )
 }
@@ -270,7 +283,7 @@ export default function AdminLlm() {
 
   return (
     <div className="space-y-4 max-w-3xl">
-      <h1 className="text-2xl font-bold tracking-tight">LLM</h1>
+      <h1 className="text-2xl font-bold tracking-tight">IA</h1>
       <p className="text-xs text-zinc-500">
         Fournisseurs d'IA utilisés par le companion (résolution des partages, fiches). Renseigne une clé (cloud) ou une base URL (Ollama auto-hébergé), teste la connexion, puis choisis le fournisseur actif.
       </p>

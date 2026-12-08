@@ -12,7 +12,7 @@ export default function PinDialog({ title, onSuccess, onCancel }: {
   onCancel: () => void
 }) {
   const [pin, setPin] = useState('')
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const modalRef = useModalA11y(true, onCancel)
@@ -22,12 +22,13 @@ export default function PinDialog({ title, onSuccess, onCancel }: {
   const submit = async () => {
     if (!pin || checking) return
     setChecking(true)
-    setError(false)
+    setError(null)
     try {
       await api.users.checkPin(pin)
       onSuccess()
-    } catch {
-      setError(true)
+    } catch (err: any) {
+      // Le serveur précise le délai quand trop d'essais ont échoué.
+      setError(err?.message || 'PIN incorrect')
       setPin('')
       inputRef.current?.focus()
     } finally {
@@ -55,13 +56,13 @@ export default function PinDialog({ title, onSuccess, onCancel }: {
           inputMode="numeric"
           autoComplete="off"
           value={pin}
-          onChange={e => { setPin(e.target.value); setError(false) }}
+          onChange={e => { setPin(e.target.value); setError(null) }}
           onKeyDown={e => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') onCancel() }}
           className={`w-32 text-center tracking-[0.5em] bg-zinc-950 border rounded-lg px-3 py-2 text-lg focus:outline-none ${
             error ? 'border-red-500' : 'border-zinc-700 focus:border-amber-500'
           }`}
         />
-        {error && <div className="text-xs text-red-400 -mt-2">PIN incorrect</div>}
+        {error && <div role="alert" className="text-xs text-red-400 -mt-2 text-center">{error}</div>}
         <div className="flex gap-2 w-full">
           <button
             onClick={onCancel}

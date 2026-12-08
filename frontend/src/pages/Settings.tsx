@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { api } from '../api'
-import { CheckCircle, Circle, ExternalLink, LogOut, RefreshCw, Tv } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { CheckCircle, Circle, ExternalLink, Lock, LogOut, RefreshCw, Tv } from 'lucide-react'
 
 export default function Settings() {
   const [status, setStatus] = useState<{ connected: boolean; server_url: string | null; server_machine_id: string | null } | null>(null)
@@ -60,22 +61,44 @@ export default function Settings() {
 
   return (
     <div className="space-y-6 max-w-lg">
-      <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
+      <h1 className="text-2xl font-bold tracking-tight">Réglages</h1>
+
+      <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-5 space-y-3">
+        <div className="flex items-center gap-2">
+          <Lock size={16} className="text-amber-400" />
+          <span className="font-medium text-sm">Sécurité</span>
+        </div>
+        <p className="text-xs text-zinc-500">
+          Le PIN administrateur protège cette section et les catégories verrouillées. Il se change sur le profil
+          administrateur (crayon, puis « PIN »), de 4 à 8 chiffres : préfère 6 chiffres ou plus. Après 5 essais
+          ratés, la saisie est bloquée 1 minute, puis de plus en plus longtemps.
+        </p>
+        <p className="text-xs text-zinc-500">
+          Une session admin dure 8 heures et reste valable après une mise à jour du Hub. « Verrouiller » la ferme tout de suite.
+        </p>
+        <Link to="/admin/profiles" className="inline-flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded px-3 py-2 transition-colors">
+          Changer le PIN dans Profils
+        </Link>
+      </div>
 
       <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-5 space-y-4">
         <div className="flex items-center gap-2">
           <img src="https://www.plex.tv/wp-content/themes/plex/img/plex-icon.png" className="w-5 h-5 rounded" onError={e => (e.currentTarget.style.display = 'none')} />
-          <span className="font-medium text-sm">Plex</span>
+          <span className="font-medium text-sm">Compte Plex</span>
           {status?.connected
             ? <span className="ml-auto flex items-center gap-1 text-xs text-green-400"><CheckCircle size={12} /> Connecté</span>
             : <span className="ml-auto flex items-center gap-1 text-xs text-zinc-500"><Circle size={12} /> Non connecté</span>
           }
         </div>
 
+        <p className="text-xs text-zinc-500">
+          Sert à la recherche « Découvrir » (où un titre est disponible). La bibliothèque du Hub, elle, vient de Jellyfin.
+        </p>
+
         {status?.connected && (
           <div className="text-xs text-zinc-500 space-y-1">
             {status.server_url && <div>Serveur : <span className="text-zinc-300 font-mono">{status.server_url}</span></div>}
-            {status.server_machine_id && <div>Machine ID : <span className="text-zinc-300 font-mono text-xs">{status.server_machine_id}</span></div>}
+            {status.server_machine_id && <div>Identifiant de la machine : <span className="text-zinc-300 font-mono text-xs">{status.server_machine_id}</span></div>}
           </div>
         )}
 

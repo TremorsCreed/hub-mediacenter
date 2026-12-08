@@ -316,7 +316,7 @@ async function pushTrakt(userId: number, rows: HistRow[]): Promise<NonNullable<I
 // dryRun : tout le rapprochement, sans écrire en base ni envoyer à Trakt (contrôle).
 export async function startNetflixImport(userId: number, csv: string, opts: { dryRun?: boolean } = {}): Promise<ImportJob> {
   if (jobs.get(userId)?.status === 'running') return jobs.get(userId)!
-  if (!(await tmdbKey())) throw new Error("TMDB n'est pas configuré : saisis la clé TMDB dans Admin > Credentials.")
+  if (!(await tmdbKey())) throw new Error("TMDB n'est pas configuré : saisis la clé TMDB dans Admin > Identifiants.")
   // Relu après l'attente : deux demandes simultanées ne lancent qu'un import.
   const cur = jobs.get(userId)
   if (cur?.status === 'running') return cur

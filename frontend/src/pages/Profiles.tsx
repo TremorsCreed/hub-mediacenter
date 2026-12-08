@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, User, Device, SpotifyStatus, TraktStatus } from '../api'
 import { useUser, initials } from '../UserContext'
 import { ShieldCheck, Plus, Trash2, Pencil, X, Loader2, Nfc, Music2, Clapperboard, Gamepad2, FileUp } from 'lucide-react'
@@ -180,7 +181,7 @@ export default function Profiles() {
 
       <div className="space-y-2">
         {users.map(u => (
-          <div key={u.id} className="flex items-center gap-3 bg-zinc-900 border border-zinc-800 rounded-lg px-4 py-3">
+          <div key={u.id} className="flex items-center flex-wrap gap-x-3 gap-y-1 bg-zinc-900 border border-zinc-800 rounded-lg px-4 py-3">
             <div className="w-10 h-10 rounded-lg flex items-center justify-center text-sm font-semibold text-black/80 shrink-0" style={{ backgroundColor: u.avatar_color }}>
               {initials(u.name)}
             </div>
@@ -200,46 +201,50 @@ export default function Profiles() {
                 {u.romm_username ? ` · RomM : ${u.romm_username}` : ''}
               </div>
             </div>
+            {/* Actions du profil : cibles de 44 px, suppression isolée par un filet. */}
+            <div className="flex items-center flex-wrap justify-end ml-auto">
             {u.romm_username ? (
-              <button onClick={() => unlinkRomm(u.id, u.name)} className="text-violet-400 hover:text-danger p-1.5 transition-colors" title={`Dissocier le compte RomM (${u.romm_username})`} aria-label={`Dissocier le compte RomM de ${u.name}`}>
+              <button onClick={() => unlinkRomm(u.id, u.name)} className="text-violet-400 hover:text-danger w-11 h-11 flex items-center justify-center shrink-0 transition-colors" title={`Dissocier le compte RomM (${u.romm_username})`} aria-label={`Dissocier le compte RomM de ${u.name}`}>
                 <Gamepad2 size={15} />
               </button>
             ) : (
-              <button onClick={() => setRommLink({ userId: u.id, name: u.name })} className="text-muted hover:text-violet-400 p-1.5 transition-colors" title="Associer un compte RomM" aria-label={`Associer un compte RomM à ${u.name}`}>
+              <button onClick={() => setRommLink({ userId: u.id, name: u.name })} className="text-muted hover:text-violet-400 w-11 h-11 flex items-center justify-center shrink-0 transition-colors" title="Associer un compte RomM" aria-label={`Associer un compte RomM à ${u.name}`}>
                 <Gamepad2 size={15} />
               </button>
             )}
-            <button onClick={() => setNetflixFor({ userId: u.id, name: u.name, trakt: !!traktFor(u.id) })} className="text-zinc-500 hover:text-red-500 p-1.5 transition-colors" title="Importer l'historique Netflix" aria-label={`Importer l'historique Netflix de ${u.name}`}>
+            <button onClick={() => setNetflixFor({ userId: u.id, name: u.name, trakt: !!traktFor(u.id) })} className="text-zinc-500 hover:text-red-500 w-11 h-11 flex items-center justify-center shrink-0 transition-colors" title="Importer l'historique Netflix" aria-label={`Importer l'historique Netflix de ${u.name}`}>
               <FileUp size={15} />
             </button>
             {trakt && (
               traktFor(u.id) ? (
-                <button onClick={() => unlinkTrakt(u.id, u.name)} className="text-red-400 hover:text-red-300 p-1.5 transition-colors" title="Délier Trakt">
+                <button onClick={() => unlinkTrakt(u.id, u.name)} className="text-red-400 hover:text-red-300 w-11 h-11 flex items-center justify-center shrink-0 transition-colors" title="Délier Trakt" aria-label={`Délier Trakt de ${u.name}`}>
                   <Clapperboard size={15} />
                 </button>
               ) : (
-                <button onClick={() => setTraktLink({ userId: u.id, name: u.name })} className="text-zinc-500 hover:text-red-400 p-1.5 transition-colors" title="Lier Trakt">
+                <button onClick={() => setTraktLink({ userId: u.id, name: u.name })} className="text-zinc-500 hover:text-red-400 w-11 h-11 flex items-center justify-center shrink-0 transition-colors" title="Lier Trakt" aria-label={`Lier Trakt à ${u.name}`}>
                   <Clapperboard size={15} />
                 </button>
               )
             )}
             {spotify?.app_configured && (
               spotifyFor(u.id) ? (
-                <button onClick={() => unlinkSpotify(u.id, u.name)} className="text-green-500 hover:text-red-400 p-1.5 transition-colors" title="Délier Spotify">
+                <button onClick={() => unlinkSpotify(u.id, u.name)} className="text-green-500 hover:text-red-400 w-11 h-11 flex items-center justify-center shrink-0 transition-colors" title="Délier Spotify" aria-label={`Délier Spotify de ${u.name}`}>
                   <Music2 size={15} />
                 </button>
               ) : (
-                <button onClick={() => linkSpotify(u.id)} disabled={linking === u.id} className="text-zinc-500 hover:text-green-400 p-1.5 transition-colors disabled:opacity-50" title="Lier Spotify">
+                <button onClick={() => linkSpotify(u.id)} disabled={linking === u.id} className="text-zinc-500 hover:text-green-400 w-11 h-11 flex items-center justify-center shrink-0 transition-colors disabled:opacity-50" title="Lier Spotify" aria-label={`Lier Spotify à ${u.name}`}>
                   {linking === u.id ? <Loader2 size={15} className="animate-spin" /> : <Music2 size={15} />}
                 </button>
               )
             )}
-            <button onClick={() => openEdit(u)} className="text-zinc-500 hover:text-zinc-200 p-1.5 transition-colors" title="Modifier">
+            <button onClick={() => openEdit(u)} className="text-zinc-500 hover:text-zinc-200 w-11 h-11 flex items-center justify-center shrink-0 transition-colors" title="Modifier" aria-label={`Modifier ${u.name}`}>
               <Pencil size={15} />
             </button>
-            <button onClick={() => remove(u)} className="text-zinc-500 hover:text-red-400 p-1.5 transition-colors" title="Supprimer">
+            <span className="w-px h-6 bg-zinc-800 mx-1.5" aria-hidden />
+            <button onClick={() => remove(u)} className="text-zinc-500 hover:text-red-400 w-11 h-11 flex items-center justify-center shrink-0 transition-colors" title="Supprimer le profil" aria-label={`Supprimer le profil ${u.name}`}>
               <Trash2 size={15} />
             </button>
+            </div>
           </div>
         ))}
       </div>
@@ -251,7 +256,7 @@ export default function Profiles() {
         </h2>
         {!spotify?.app_configured ? (
           <div className="bg-zinc-900 border border-zinc-800 rounded-lg px-4 py-3 text-xs text-zinc-400">
-            L'app Spotify n'est pas encore configurée. Ajoute un credential de type <span className="text-zinc-200">spotify_app</span> (client_id / client_secret / redirect_uri) dans <span className="text-amber-400">Admin → Credentials</span>, puis chaque membre pourra lier son compte ici.
+            L'app Spotify n'est pas encore configurée. Ajoute l'app Spotify (client_id, client_secret, redirect_uri) dans <Link to="/admin/credentials" className="text-amber-400 hover:underline">Identifiants</Link>, puis chaque membre pourra lier son compte ici.
           </div>
         ) : (
           <>
@@ -290,7 +295,7 @@ export default function Profiles() {
           <Clapperboard size={14} className="text-red-400" /> Trakt
         </h2>
         <p className="text-[11px] text-zinc-600">
-          Lie ton compte Trakt sur ton profil ci-dessus (icône <Clapperboard size={11} className="inline text-red-400" />) pour le suivi automatique « vu », le prochain épisode et la publication de listes. Il suffit d'un compte Trakt : la fenêtre affiche un code à valider sur trakt.tv/activate. L'app Trakt du Hub se configure une seule fois dans Admin, Credentials.
+          Lie ton compte Trakt sur ton profil ci-dessus (icône <Clapperboard size={11} className="inline text-red-400" />) pour le suivi automatique « vu », le prochain épisode et la publication de listes. Il suffit d'un compte Trakt : la fenêtre affiche un code à valider sur trakt.tv/activate. L'app Trakt du Hub se configure une seule fois dans Admin, Identifiants.
         </p>
       </div>
 

@@ -13,7 +13,7 @@ import { tmdbKey } from '../tmdbKey'
 
 // Clé lue à chaque calcul (credential « tmdb », sinon environnement) : voir tmdbKey.ts.
 export const tmdbReady = async (): Promise<boolean> => (await tmdbKey()).length > 0
-export const TMDB_MISSING_MSG = "TMDB n'est pas configuré : saisis la clé TMDB dans Admin > Credentials."
+export const TMDB_MISSING_MSG = "TMDB n'est pas configuré : saisis la clé TMDB dans Admin > Identifiants."
 
 const HOUR = 60 * 60 * 1000
 const STALE_MS = 24 * HOUR

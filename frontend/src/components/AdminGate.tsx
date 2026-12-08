@@ -54,9 +54,11 @@ export default function AdminGate({ children }: { children: ReactNode }) {
             value={pin}
             onChange={e => setPin(e.target.value)}
             placeholder="••••"
+            aria-label="PIN administrateur"
+            autoComplete="off"
             className="w-full text-center tracking-[0.5em] text-lg bg-zinc-900 border border-zinc-700 rounded-lg px-4 py-3 focus:outline-none focus:border-amber-500/60"
           />
-          {error && <div className="text-xs text-red-400 text-center">{error}</div>}
+          {error && <div role="alert" className="text-xs text-red-400 text-center">{error}</div>}
           <button
             type="submit"
             disabled={loading || !pin}

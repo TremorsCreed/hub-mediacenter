@@ -107,6 +107,11 @@ export default function Credentials() {
     } finally { setSaving(false) }
   }
 
+  const toggleEnabled = async (c: Credential) => {
+    await api.credentials.setEnabled(c.id, c.enabled === false)
+    await load()
+  }
+
   const remove = async (c: Credential) => {
     if (!confirm(`Supprimer le profil "${c.name}" ?\nLes devices qui le référencent seront détachés.`)) return
     await api.credentials.remove(c.id)
@@ -116,7 +121,7 @@ export default function Credentials() {
   return (
     <div className="space-y-4 max-w-2xl">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold tracking-tight">Credentials</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Identifiants</h1>
         <div className="flex items-center gap-2">
           <button
             onClick={startNew}
@@ -146,7 +151,7 @@ export default function Credentials() {
       </div>
 
       <p className="text-xs text-zinc-500">
-        Profils réutilisables : Xtream IPTV (à associer à un device), les apps Spotify et Trakt du Hub (une app chacune ; les membres y lient ensuite leur propre compte depuis leur profil), et la clé TMDB (« Pour toi », affiches, import Netflix).
+        Identifiants réutilisables : sources IPTV Xtream (à associer à un appareil), les apps Spotify et Trakt du Hub (une app chacune ; les membres y lient ensuite leur propre compte depuis leur profil), et la clé TMDB (« Pour toi », affiches, import Netflix).
       </p>
 
       {editing && (
@@ -341,27 +346,42 @@ export default function Credentials() {
 
       {items.length === 0 && !editing && (
         <div className="text-sm text-zinc-600 py-12 text-center border border-dashed border-zinc-800 rounded">
-          Aucun profil. Crée-en un pour partager les credentials entre plusieurs devices.
+          Aucun identifiant. Crée-en un pour le partager entre plusieurs appareils.
         </div>
       )}
 
       <div className="space-y-2">
         {items.map(c => (
-          <div key={c.id} className="flex items-center justify-between bg-zinc-900 border border-zinc-800 rounded-lg px-4 py-3 hover:border-zinc-700 transition-colors">
-            <button onClick={() => startEdit(c)} className="text-left flex-1">
+          <div key={c.id} className={`flex items-center justify-between gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-4 py-3 hover:border-zinc-700 transition-colors ${c.enabled === false ? 'opacity-60' : ''}`}>
+            <button onClick={() => startEdit(c)} className="text-left flex-1 min-w-0">
               <div className="text-sm font-medium flex items-center gap-2">
-                <TypeIcon type={c.type} size={12} /> {c.name}
+                <TypeIcon type={c.type} size={12} /> <span className="truncate">{c.name}</span>
+                {c.enabled === false && <span className="text-[10px] uppercase tracking-wide text-zinc-400 border border-zinc-700 rounded px-1.5 py-0.5 shrink-0">Désactivée</span>}
               </div>
               <div className="text-xs text-zinc-500 mt-0.5">
                 {c.type === 'tmdb'
                   ? <>{c.data.has_key ? tmdbKeyLabel(c.data) : <span className="text-zinc-700">(clé non définie)</span>}</>
                   : c.type === 'spotify_app' || c.type === 'trakt_app'
                   ? <>{c.data.client_id ? `client_id ${String(c.data.client_id).slice(0, 8)}…` : <span className="text-zinc-700">(client_id non défini)</span>}</>
-                  : <>{c.type} · {c.data.server || <span className="text-zinc-700">(serveur non défini)</span>}</>}
+                  : <>Xtream · {c.data.server || <span className="text-zinc-700">(serveur non défini)</span>}</>}
               </div>
             </button>
-            <button onClick={() => remove(c)} className="text-zinc-600 hover:text-red-400 transition-colors p-1">
-              <Trash2 size={13} />
+            {c.type === 'xtream' && (
+              <button
+                role="switch"
+                aria-checked={c.enabled !== false}
+                onClick={() => toggleEnabled(c)}
+                title={c.enabled === false ? 'Réactiver cette source' : 'Désactiver cette source sans la supprimer'}
+                aria-label={`${c.enabled === false ? 'Réactiver' : 'Désactiver'} ${c.name}`}
+                className="h-11 px-2 flex items-center shrink-0"
+              >
+                <span className={`w-9 h-5 rounded-full flex items-center px-0.5 transition-colors ${c.enabled === false ? 'bg-zinc-700 justify-start' : 'bg-amber-500 justify-end'}`}>
+                  <span className="w-4 h-4 rounded-full bg-white" />
+                </span>
+              </button>
+            )}
+            <button onClick={() => remove(c)} aria-label={`Supprimer ${c.name}`} title="Supprimer" className="w-11 h-11 flex items-center justify-center shrink-0 text-zinc-600 hover:text-red-400 transition-colors">
+              <Trash2 size={15} />
             </button>
           </div>
         ))}

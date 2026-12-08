@@ -40,6 +40,18 @@ const CONTENT_TYPES = ['movie', 'episode', 'live_channel', 'vod', 'music']
 const APP_NAMES: Record<string, string> = { iptv: 'IPTV (Xtream)', plex: 'Plex', kodi: 'Kodi' }
 const DEFAULT_CONFIG: DeviceConfig = { xtream_server: '', xtream_user: '', xtream_pass: '', xtream_ext: 'ts', plex_server_id: '', app_mappings: {}, xtream_credential_id: null, tvoverlay_enabled: false, overlay_player_duration: 0, iptv_player: 'auto' }
 
+const STALE_MS = 30 * 24 * 60 * 60 * 1000
+
+// « il y a 3 min », « il y a 5 j » : plus parlant qu'une date pour juger si un appareil est vivant.
+function ago(ts: number): string {
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000))
+  if (s < 90) return "à l'instant"
+  if (s < 3600) return `il y a ${Math.round(s / 60)} min`
+  if (s < 86400) return `il y a ${Math.round(s / 3600)} h`
+  if (s < 60 * 86400) return `il y a ${Math.round(s / 86400)} j`
+  return `il y a ${Math.round(s / (30 * 86400))} mois`
+}
+
 function ConfigPanel({ deviceId, capabilities, credentials }: { deviceId: string; capabilities: { app: string }[]; credentials: Credential[] }) {
   const [cfg, setCfg] = useState<DeviceConfig>(DEFAULT_CONFIG)
   const [saving, setSaving] = useState(false)
@@ -53,7 +65,7 @@ function ConfigPanel({ deviceId, capabilities, credentials }: { deviceId: string
   const setMapping = (type: string, app: string) =>
     setCfg(prev => ({ ...prev, app_mappings: { ...prev.app_mappings, [type]: app } }))
 
-  const xtreamCreds = credentials.filter(c => c.type === 'xtream')
+  const xtreamCreds = credentials.filter(c => c.type === 'xtream' && c.enabled !== false)
   const useProfile = cfg.xtream_credential_id !== null
 
   const save = async () => {
@@ -93,7 +105,7 @@ function ConfigPanel({ deviceId, capabilities, credentials }: { deviceId: string
           <div className="space-y-2">
             {xtreamCreds.length === 0 ? (
               <div className="text-xs text-zinc-500 py-2">
-                Aucun profil Xtream. <a href="/admin/credentials" className="text-amber-400 hover:underline">En créer un</a>.
+                Aucune source IPTV active. <a href="/admin/credentials" className="text-amber-400 hover:underline">En créer un</a>.
               </div>
             ) : (
               <div className="flex items-center gap-2">
@@ -111,7 +123,7 @@ function ConfigPanel({ deviceId, capabilities, credentials }: { deviceId: string
         ) : (
           <div className="grid grid-cols-1 gap-2">
             <div>
-              <label className="text-xs text-zinc-500 block mb-1">Server URL</label>
+              <label className="text-xs text-zinc-500 block mb-1">Adresse du serveur</label>
               <input
                 className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
                 placeholder="http://elon-iptv.com:8080"
@@ -121,7 +133,7 @@ function ConfigPanel({ deviceId, capabilities, credentials }: { deviceId: string
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <label className="text-xs text-zinc-500 block mb-1">Username</label>
+                <label className="text-xs text-zinc-500 block mb-1">Identifiant</label>
                 <input
                   className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
                   placeholder="user"
@@ -130,7 +142,7 @@ function ConfigPanel({ deviceId, capabilities, credentials }: { deviceId: string
                 />
               </div>
               <div>
-                <label className="text-xs text-zinc-500 block mb-1">Password</label>
+                <label className="text-xs text-zinc-500 block mb-1">Mot de passe</label>
                 <input
                   className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
                   type="password"
@@ -156,7 +168,7 @@ function ConfigPanel({ deviceId, capabilities, credentials }: { deviceId: string
       <div>
           <div className="text-xs text-zinc-400 font-medium mb-2 uppercase tracking-wide">Plex</div>
         <div className="mb-4">
-          <label className="text-xs text-zinc-500 block mb-1">Machine Identifier</label>
+          <label className="text-xs text-zinc-500 block mb-1">Identifiant de la machine</label>
           <input
             className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500 font-mono"
             placeholder="728a8f0043d36a117c9b21d3998a4a6aa2faee74"
@@ -191,7 +203,7 @@ function ConfigPanel({ deviceId, capabilities, credentials }: { deviceId: string
             checked={cfg.tvoverlay_enabled}
             onChange={e => setCfg(prev => ({ ...prev, tvoverlay_enabled: e.target.checked }))}
           />
-          <span className="text-sm text-zinc-200">Overlay notifications</span>
+          <span className="text-sm text-zinc-200">Notifications en surimpression</span>
           <span className="text-xs text-zinc-500">— card avec miniature sur l'écran du device pendant la lecture</span>
         </label>
         {cfg.tvoverlay_enabled && (
@@ -334,9 +346,18 @@ export default function Devices() {
     return () => clearInterval(t)
   }, [])
 
-  const remove = async (id: string) => {
-    if (!confirm('Remove this device?')) return
+  const remove = async (id: string, name: string) => {
+    if (!confirm(`Retirer « ${name} » du Hub ?\nIl réapparaîtra s'il se reconnecte.`)) return
     await api.devices.remove(id)
+    load()
+  }
+
+  // Inactif : hors ligne et pas vu depuis 30 jours (même seuil que le serveur).
+  const isStale = (d: Device) => !d.ws_connected && Date.now() - d.last_seen > STALE_MS
+  const staleCount = devices.filter(isStale).length
+  const removeStale = async () => {
+    if (!confirm(`Retirer les ${staleCount} appareil(s) inactif(s) du Hub ?\nUn appareil réapparaît s'il se reconnecte.`)) return
+    await api.admin.removeStaleDevices()
     load()
   }
 
@@ -346,7 +367,7 @@ export default function Devices() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold tracking-tight">Devices</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Appareils</h1>
         <div className="flex items-center gap-2">
           <button
             onClick={() => setPairOpen(true)}
@@ -369,7 +390,7 @@ export default function Devices() {
 
       {pairOpen && <PairModal onClose={() => setPairOpen(false)} />}
       <p className="text-sm text-zinc-500">
-        Les agents se connectent au Hub au démarrage. La config Xtream est poussée automatiquement à la connexion.
+        Les agents se connectent au Hub au démarrage. La configuration IPTV leur est envoyée automatiquement à la connexion.
       </p>
 
       {/* Résultats du scan réseau ADB */}
@@ -473,12 +494,21 @@ export default function Devices() {
       )}
 
       {devices.length === 0 && (
-        <div className="text-sm text-zinc-600 py-8 text-center">No devices registered.</div>
+        <div className="text-sm text-zinc-600 py-8 text-center">Aucun appareil enregistré.</div>
+      )}
+
+      {staleCount > 0 && (
+        <div className="flex items-center justify-between gap-3 flex-wrap bg-zinc-900/60 border border-zinc-800 rounded-lg px-4 py-2.5">
+          <span className="text-sm text-zinc-400">{staleCount} appareil{staleCount > 1 ? 's' : ''} inactif{staleCount > 1 ? 's' : ''} : hors ligne depuis plus de 30 jours.</span>
+          <button onClick={removeStale} className="text-sm text-zinc-200 bg-zinc-800 hover:bg-zinc-700 rounded px-3 py-1.5 transition-colors">
+            Retirer les inactifs
+          </button>
+        </div>
       )}
 
       <div className="space-y-3">
-        {devices.map(d => (
-          <div key={d.id} className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+        {[...devices].sort((a, b) => Number(isStale(a)) - Number(isStale(b))).map(d => (
+          <div key={d.id} className={`bg-zinc-900 border border-zinc-800 rounded-lg p-4 ${isStale(d) ? 'opacity-60' : ''}`}>
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-2">
                 {d.ws_connected
@@ -491,7 +521,8 @@ export default function Devices() {
                     {d.id} · {d.platform} {d.ip ? `· ${d.ip}` : ''}
                   </div>
                   <div className="text-xs text-zinc-600 mt-0.5">
-                    Last seen {new Date(d.last_seen).toLocaleString()}
+                    {d.ws_connected ? 'Connecté' : <span title={new Date(d.last_seen).toLocaleString('fr-CH')}>Vu {ago(d.last_seen)}</span>}
+                    {isStale(d) && <span className="ml-2 text-[10px] uppercase tracking-wide text-zinc-400 border border-zinc-700 rounded px-1.5 py-0.5">Inactif</span>}
                   </div>
                 </div>
               </div>
@@ -502,19 +533,23 @@ export default function Devices() {
                     className="flex items-center gap-1.5 text-xs text-amber-400 hover:text-amber-300 border border-amber-900/50 hover:border-amber-700 rounded px-2 py-1 transition-colors mr-1"
                     title={`Ouvrir le miroir/contrôle de ${d.name} (scrcpy)`}
                   >
-                    <MonitorPlay size={13} /> Remote
+                    <MonitorPlay size={13} /> Écran
                   </button>
                 )}
                 <button
                   onClick={() => toggle(d.id)}
-                  className="text-zinc-500 hover:text-zinc-200 transition-colors p-1"
-                  title="Configure"
+                  className="w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-zinc-200 transition-colors"
+                  title={expanded.has(d.id) ? 'Replier la configuration' : 'Configurer'}
+                  aria-label={`${expanded.has(d.id) ? 'Replier la configuration de' : 'Configurer'} ${d.name}`}
+                  aria-expanded={expanded.has(d.id)}
                 >
                   {expanded.has(d.id) ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                 </button>
                 <button
-                  onClick={() => remove(d.id)}
-                  className="text-zinc-600 hover:text-red-400 transition-colors p-1"
+                  onClick={() => remove(d.id, d.name)}
+                  className="w-11 h-11 flex items-center justify-center text-zinc-600 hover:text-red-400 transition-colors"
+                  title="Retirer cet appareil"
+                  aria-label={`Retirer ${d.name}`}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -523,7 +558,7 @@ export default function Devices() {
 
             {d.capabilities.length > 0 && !expanded.has(d.id) && (
               <div className="mt-3 pt-3 border-t border-zinc-800">
-                <div className="text-xs text-zinc-500 mb-2">Capabilities</div>
+                <div className="text-xs text-zinc-500 mb-2">Ce que l'appareil sait lancer</div>
                 <div className="flex flex-wrap gap-2">
                   {d.capabilities.map((c, i) => (
                     <div key={i} className="bg-zinc-800 rounded px-2 py-1 text-xs">

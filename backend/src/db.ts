@@ -619,6 +619,13 @@ export async function initDb() {
     UNIQUE(user_id, kind, tmdb_id)
   )`)
 
+  // Sessions admin : empreinte SHA-256 du token (jamais le token), pour qu'un
+  // redéploiement ne force pas à retaper le PIN.
+  await db.execute(`CREATE TABLE IF NOT EXISTS admin_sessions (
+    token_hash TEXT PRIMARY KEY,
+    expires_at BIGINT NOT NULL
+  )`)
+
   // Packages lançables installés sur chaque device (JSON), pour la rangée « Applications ».
   try { await db.execute('ALTER TABLE devices ADD COLUMN IF NOT EXISTS apps TEXT') } catch {}
 

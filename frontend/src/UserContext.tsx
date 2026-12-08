@@ -66,6 +66,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const lockAdmin = useCallback(() => {
+    // Révoque le token côté serveur avant de l'oublier (sinon il resterait valable 8 h).
+    api.users.adminLogout().catch(() => {})
     setAdminToken(null)
     setAdminUnlocked(false)
   }, [])

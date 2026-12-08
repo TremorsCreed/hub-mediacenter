@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db'
-import { hashPin, verifyPin, issueAdminToken, requireAdmin } from '../auth'
+import { hashPin, verifyPin, issueAdminToken, requireAdmin, revokeAdminToken, pinClientKey, pinRetryAfter, recordPinFailure, recordPinSuccess } from '../auth'
 
 const router = Router()
 
@@ -33,14 +33,31 @@ router.get('/', async (_req, res) => {
 })
 
 // Vérifie un PIN admin → émet un token de session (la « barrière » de la section Admin).
-const VerifyPinSchema = z.object({ pin: z.string().min(1) })
+const VerifyPinSchema = z.object({ pin: z.string().min(1).max(64) })
+
+// Frein commun aux deux routes de PIN : refuse l'essai pendant un blocage (429 +
+// Retry-After), compte l'échec sinon. Renvoie false quand la réponse est déjà partie.
+function pinGate(req: any, res: any): string | null {
+  const key = pinClientKey(req)
+  const wait = pinRetryAfter(key)
+  if (wait > 0) {
+    res.set('Retry-After', String(wait))
+    res.status(429).json({ error: `Trop d'essais. Réessaie dans ${wait >= 60 ? Math.ceil(wait / 60) + ' min' : wait + ' s'}.`, retry_after: wait })
+    return null
+  }
+  return key
+}
+
 router.post('/verify-pin', async (req, res) => {
   const parsed = VerifyPinSchema.safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: 'pin requis' })
+  const key = pinGate(req, res)
+  if (!key) return
 
   const { rows } = await db.execute('SELECT id, name, pin_hash FROM users WHERE is_admin = 1')
   const match = rows.find((r: any) => verifyPin(parsed.data.pin, r.pin_hash as string))
-  if (!match) return res.status(401).json({ error: 'PIN incorrect' })
+  if (!match) { recordPinFailure(key); return res.status(401).json({ error: 'PIN incorrect' }) }
+  recordPinSuccess(key)
 
   res.json({ ok: true, token: issueAdminToken(), admin: { id: (match as any).id, name: (match as any).name } })
 })
@@ -50,14 +67,23 @@ router.post('/verify-pin', async (req, res) => {
 // admin_required que le frontend intercepte pour redemander le PIN).
 router.get('/admin/ping', requireAdmin, (_req, res) => res.json({ ok: true }))
 
+// Verrouille la section Admin : le token est révoqué côté serveur, pas seulement oublié du navigateur.
+router.post('/admin/logout', (req, res) => {
+  revokeAdminToken(req.header('X-Admin-Token') ?? undefined)
+  res.json({ ok: true })
+})
+
 // Vérifie le PIN admin SANS émettre de token (déverrouillage parental d'une
 // catégorie : on ne veut pas donner les droits admin au client pour autant).
 router.post('/check-pin', async (req, res) => {
   const parsed = VerifyPinSchema.safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: 'pin requis' })
+  const key = pinGate(req, res)
+  if (!key) return
   const { rows } = await db.execute('SELECT pin_hash FROM users WHERE is_admin = 1')
   const ok = rows.some((r: any) => verifyPin(parsed.data.pin, r.pin_hash as string))
-  if (!ok) return res.status(401).json({ error: 'PIN incorrect' })
+  if (!ok) { recordPinFailure(key); return res.status(401).json({ error: 'PIN incorrect' }) }
+  recordPinSuccess(key)
   res.json({ ok: true })
 })
 

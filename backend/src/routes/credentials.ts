@@ -77,7 +77,9 @@ router.get('/', async (_req, res) => {
   res.json(rows.map((r: any) => {
     const data = JSON.parse(r.data as string)
     // La clé TMDB ne repart jamais vers l'interface : seulement son type et sa fin.
-    return { ...r, data: r.type === 'tmdb' ? maskTmdbKey(String(data.api_key ?? '')) : data }
+    // Une source IPTV désactivée est présentée comme une source xtream avec enabled = false.
+    const disabled = r.type === 'xtream_disabled'
+    return { ...r, type: disabled ? 'xtream' : r.type, enabled: !disabled, data: r.type === 'tmdb' ? maskTmdbKey(String(data.api_key ?? '')) : data }
   }))
 })
 
@@ -142,18 +144,40 @@ router.put('/:id', async (req, res) => {
     if ('error' in r) return res.status(400).json({ error: r.error })
     parsed.data.data = r.data
   }
+  // Une source IPTV désactivée (type xtream_disabled) le reste quand on la modifie.
+  const { rows: curRows } = await db.execute({ sql: 'SELECT type FROM credentials WHERE id = ?', args: [req.params.id] })
+  const disabled = (curRows[0] as any)?.type === 'xtream_disabled' && parsed.data.type === 'xtream'
   await db.execute({
     sql: 'UPDATE credentials SET name = ?, type = ?, data = ?, updated_at = ? WHERE id = ?',
-    args: [parsed.data.name, parsed.data.type, JSON.stringify(parsed.data.data), Date.now(), req.params.id]
+    args: [parsed.data.name, disabled ? 'xtream_disabled' : parsed.data.type, JSON.stringify(parsed.data.data), Date.now(), req.params.id]
   })
   const id = Number(req.params.id)
   invalidate(id)
-  if (parsed.data.type === 'xtream') {
+  if (parsed.data.type === 'xtream' && !disabled) {
     getVodList(id).catch(() => {})
     getLiveList(id).catch(() => {})
   }
   if (parsed.data.type === 'tmdb') await tmdbKeyChanged()
   res.json({ ok: true })
+})
+
+// Active ou désactive une source IPTV sans la supprimer. Désactivée, elle porte le type
+// xtream_disabled : toutes les lectures du Hub filtrent sur type = 'xtream', donc elle
+// sort du catalogue, de la lecture et de la config poussée aux appareils.
+router.put('/:id/enabled', async (req, res) => {
+  const parsed = z.object({ enabled: z.boolean() }).safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: 'enabled requis' })
+  const id = Number(req.params.id)
+  const { rows } = await db.execute({ sql: 'SELECT type FROM credentials WHERE id = ?', args: [id] })
+  const type = (rows[0] as any)?.type
+  if (type !== 'xtream' && type !== 'xtream_disabled') return res.status(400).json({ error: 'Seules les sources IPTV peuvent être désactivées.' })
+  await db.execute({
+    sql: 'UPDATE credentials SET type = ?, updated_at = ? WHERE id = ?',
+    args: [parsed.data.enabled ? 'xtream' : 'xtream_disabled', Date.now(), id],
+  })
+  invalidate(id)
+  if (parsed.data.enabled) { getVodList(id).catch(() => {}); getLiveList(id).catch(() => {}) }
+  res.json({ ok: true, enabled: parsed.data.enabled })
 })
 
 router.delete('/:id', async (req, res) => {

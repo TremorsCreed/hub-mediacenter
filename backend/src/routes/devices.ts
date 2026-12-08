@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { db } from '../db'
 import { isConnected } from '../ws'
 import { Device } from '../types'
+import { requireAdmin } from '../auth'
 
 const router = Router()
 
@@ -57,7 +58,8 @@ router.post('/register', async (req, res) => {
   res.status(201).json({ ok: true, id })
 })
 
-router.delete('/:id', async (req, res) => {
+// Suppression réservée à l'admin (la corbeille n'existe que dans Admin > Appareils).
+router.delete('/:id', requireAdmin, async (req, res) => {
   const result = await db.execute({ sql: 'DELETE FROM devices WHERE id = ?', args: [req.params.id] })
   if (!result.rowsAffected) return res.status(404).json({ error: 'device not found' })
   res.json({ ok: true })

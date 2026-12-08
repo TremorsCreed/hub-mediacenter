@@ -38,6 +38,9 @@ export default function Layout() {
   const location = useLocation()
   const { currentUser, switchProfile } = useUser()
   const isMobile = useIsMobile()
+  // Sur téléphone, le panneau ancré à droite couvrirait tout l'écran et masquerait
+  // le contenu : on force la barre du bas, sans toucher à la préférence enregistrée.
+  const effectiveDock: Dock = isMobile ? 'bottom' : dock
   // Modules « immersifs » qui gèrent leur propre layout interne (sidebars latérales)
   const IMMERSIVE_PATHS = ['/catalog/iptv', '/catalog/plex', '/catalog/launchbox', '/catalog/games']
   const isImmersive = IMMERSIVE_PATHS.includes(location.pathname) || location.pathname.startsWith('/admin')
@@ -310,7 +313,7 @@ export default function Layout() {
           Ancré à droite en fenêtre étroite, on masque complètement cette colonne
           pour que le panneau de contrôle occupe 100 % (sinon un liseré d'accueil
           reste visible et inutilisable). On y revient via le bouton « ancrer en bas ». */}
-      <div className={`flex-1 flex-col min-w-0 ${dock === 'right' ? 'hidden md:flex' : 'flex'}`}>
+      <div className={`flex-1 flex-col min-w-0 ${effectiveDock === 'right' ? 'hidden md:flex' : 'flex'}`}>
         {/* Barre d'app mobile (hamburger + titre + profil) */}
         <header className="md:hidden h-12 shrink-0 bg-zinc-900 border-b border-zinc-800 flex items-center gap-1 px-1">
           <button
@@ -341,11 +344,11 @@ export default function Layout() {
       </div>
 
       {/* Contrôle média ancré à droite (panneau vertical riche) */}
-      {dock === 'right' && <NowPlayingBar dock="right" onToggleDock={() => setDock(d => d === 'right' ? 'bottom' : 'right')} />}
+      {effectiveDock === 'right' && <NowPlayingBar dock="right" onToggleDock={() => setDock(d => d === 'right' ? 'bottom' : 'right')} />}
       </div>
 
       {/* …ou ancré en bas (barre horizontale). Se masque si rien ne joue. */}
-      {dock === 'bottom' && <NowPlayingBar dock="bottom" onToggleDock={() => setDock(d => d === 'right' ? 'bottom' : 'right')} />}
+      {effectiveDock === 'bottom' && <NowPlayingBar dock="bottom" onToggleDock={() => setDock(d => d === 'right' ? 'bottom' : 'right')} />}
 
       {/* Modale miroir d'écran (ws-scrcpy), ouverte par les boutons « Remote » */}
       <RemoteScreen />

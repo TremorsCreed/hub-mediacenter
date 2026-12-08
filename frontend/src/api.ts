@@ -357,8 +357,20 @@ export interface Credential {
   // tmdb : data ne contient jamais la clé, seulement { has_key, key_kind, key_hint }.
   type: 'xtream' | 'spotify_app' | 'trakt_app' | 'tmdb'
   data: Record<string, any>
+  // Sources IPTV seulement : false = désactivée (gardée, mais sortie du catalogue et de la lecture).
+  enabled?: boolean
   created_at: number
   updated_at: number
+}
+
+// ── Santé du Hub (Admin > Vue d'ensemble) ────────────────────────────────────
+export type ServiceState = 'ok' | 'warn' | 'ko' | 'off'
+export interface AdminHealth {
+  build: { version: string; buildTime: string }
+  now: number
+  services: { key: string; label: string; state: ServiceState; detail: string; link?: string; at?: number }[]
+  reco: { user_id: number; name: string; status: 'ready' | 'computing' | 'empty' | 'error' | null; error: string | null; computed_at: number | null; lectures: number }[]
+  devices: { total: number; connected: number; stale: number }
 }
 
 // ── Spotify ──────────────────────────────────────────────────────────────────
@@ -947,6 +959,10 @@ export const api = {
     request: (req: string) => gget<GameRequest>(`/games/requests/${encodeURIComponent(req)}`),
     quit: (deviceId: string) => gsend<{ ok: boolean }>('POST', '/frontstation/quit', { device_id: deviceId }),
   },
+  admin: {
+    health: () => get<AdminHealth>('/admin/health'),
+    removeStaleDevices: () => del<{ ok: boolean; removed: { id: string; name: string }[] }>('/admin/devices/stale'),
+  },
   devices: {
     list: () => get<Device[]>('/devices'),
     remove: (id: string) => del<{ ok: boolean }>(`/devices/${id}`),
@@ -975,6 +991,7 @@ export const api = {
     checkPin: (pin: string) => post<{ ok: boolean }>('/users/check-pin', { pin }),
     // Valide le token admin courant (403 admin_required si mort → re-PIN)
     adminPing: () => get<{ ok: boolean }>('/users/admin/ping'),
+    adminLogout: () => post<{ ok: boolean }>('/users/admin/logout', {}),
   },
   favorites: {
     list: () => get<Favorite[]>('/favorites'),
@@ -1035,9 +1052,10 @@ export const api = {
     post<{ ok: boolean; title: string; device_id: string; app: string; transferred_position_ms: number | null }>('/play/transfer', { from_device_id, to_device_id, player }),
   credentials: {
     list: () => get<Credential[]>('/credentials'),
-    create: (c: Omit<Credential, 'id' | 'created_at' | 'updated_at'>) => post<{ ok: boolean; id: number }>('/credentials', c),
-    update: (id: number, c: Omit<Credential, 'id' | 'created_at' | 'updated_at'>) => put<{ ok: boolean }>(`/credentials/${id}`, c),
+    create: (c: Omit<Credential, 'id' | 'created_at' | 'updated_at' | 'enabled'>) => post<{ ok: boolean; id: number }>('/credentials', c),
+    update: (id: number, c: Omit<Credential, 'id' | 'created_at' | 'updated_at' | 'enabled'>) => put<{ ok: boolean }>(`/credentials/${id}`, c),
     remove: (id: number) => del<{ ok: boolean }>(`/credentials/${id}`),
+    setEnabled: (id: number, enabled: boolean) => put<{ ok: boolean; enabled: boolean }>(`/credentials/${id}/enabled`, { enabled }),
     tmdbStatus: () => get<TmdbKeyStatus>('/credentials/tmdb/status'),
     // Sans api_key : teste la clé que le Hub utilise déjà.
     tmdbTest: (api_key?: string) => post<TmdbKeyTest>('/credentials/tmdb/test', { api_key: api_key ?? '' }),

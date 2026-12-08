@@ -72,7 +72,7 @@ export default function TraktLinkModal({ userId, name, onClose, onLinked }: {
               <p className="text-sm text-amber-300">
                 {noAppReason === 'missing' ? "L'app Trakt du Hub n'est pas encore configurée." : "Trakt ne reconnaît plus l'app Trakt du Hub."}
               </p>
-              <p className="text-xs text-zinc-400">Un admin doit saisir ses clés dans Admin, Credentials, « Trakt app ». Ensuite, chaque profil se lie ici avec son propre compte Trakt.</p>
+              <p className="text-xs text-zinc-400">Un admin doit saisir ses clés dans Admin, Identifiants, « Trakt app ». Ensuite, chaque profil se lie ici avec son propre compte Trakt.</p>
               <button onClick={onClose} className="text-xs text-zinc-400 hover:text-zinc-200 underline">Fermer</button>
             </div>
           )}

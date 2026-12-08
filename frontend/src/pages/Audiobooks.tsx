@@ -387,12 +387,26 @@ export default function Audiobooks() {
     if (group) api.abs.group('playlists', group.id, library).then(r => setGroup({ ...group, name: r.name, description: r.description, books: r.books })).catch(() => setGroup(null))
   }
 
-  const more = async () => {
+  // Suite de la liste, chargée toute seule quand on approche du bas de la page.
+  const loadingMore = useRef(false)
+  const hasMore = tab === 'books' && !query && items.length < total
+  const more = useCallback(async () => {
+    if (loadingMore.current) return
+    loadingMore.current = true
     setLoading(true)
     try { const r = await api.abs.items(library, query, page + 1); setItems(prev => [...prev, ...r.items]); setPage(r.page) }
     catch (e) { explain(e) }
-    finally { setLoading(false) }
-  }
+    finally { loadingMore.current = false; setLoading(false) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [library, query, page])
+  const sentinel = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = sentinel.current
+    if (!el || !hasMore) return
+    const obs = new IntersectionObserver(([e]) => { if (e.isIntersecting) more() }, { root: el.closest('main'), rootMargin: '400px' })
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [hasMore, more])
 
   return (
     <div className="p-4 md:p-6 space-y-5">
@@ -477,10 +491,10 @@ export default function Audiobooks() {
         <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8 gap-3">
           {items.map(b => <BookTile key={b.id} b={b} onOpen={() => setOpenId(b.id)} />)}
         </div>
-        {!query && items.length < total && (
-          <button onClick={more} disabled={loading} className="h-11 px-4 rounded bg-zinc-800 hover:bg-zinc-700 text-sm disabled:opacity-40 flex items-center gap-2">
-            {loading && <Loader2 size={14} className="animate-spin" />} Voir plus
-          </button>
+        {hasMore && (
+          <div ref={sentinel} className="h-11 flex items-center justify-center text-xs text-zinc-500 gap-2" aria-live="polite">
+            {loading && <><Loader2 size={14} className="animate-spin" /> Suite des livres…</>}
+          </div>
         )}
       </section>}
 

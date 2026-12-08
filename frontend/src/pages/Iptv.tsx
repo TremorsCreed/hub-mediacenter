@@ -115,7 +115,7 @@ export default function Iptv() {
   }, [credId, type])
 
   // Recharge les catégories au retour de focus : si on vient de masquer/verrouiller
-  // des groupes dans Admin → Catégories IPTV, la sidebar reflète le changement
+  // des groupes dans Admin → Contrôle parental IPTV, la sidebar reflète le changement
   // sans avoir à recharger la page.
   useEffect(() => {
     const onFocus = () => {

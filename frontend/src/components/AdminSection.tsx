@@ -7,7 +7,7 @@ const adminNav = [
   { to: '/admin/profiles', label: 'Profils', icon: Users, end: false },
   { to: '/admin/devices', label: 'Appareils', icon: Tv, end: false },
   { to: '/admin/credentials', label: 'Identifiants', icon: KeyRound, end: false },
-  { to: '/admin/iptv-categories', label: 'Catégories IPTV', icon: ListFilter, end: false },
+  { to: '/admin/iptv-categories', label: 'Contrôle parental IPTV', icon: ListFilter, end: false },
   { to: '/admin/llm', label: 'IA', icon: Brain, end: false },
   { to: '/admin/settings', label: 'Réglages', icon: SettingsIcon, end: false },
 ]

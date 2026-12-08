@@ -61,10 +61,10 @@ export default function PlexAccountCard() {
     <section aria-labelledby="h-plex" className={`bg-zinc-900 border border-zinc-800 rounded-lg px-4 py-3 space-y-3 ${status?.disabled ? 'opacity-80' : ''}`}>
       <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0">
-          <h2 id="h-plex" className="text-sm font-medium flex items-center gap-2">
+          <h3 id="h-plex" className="text-sm font-medium flex items-center gap-2">
             Compte Plex
             {status?.disabled && <span className="text-[10px] uppercase tracking-wide text-zinc-400 border border-zinc-700 rounded px-1.5 py-0.5">Désactivé</span>}
-          </h2>
+          </h3>
           <div className="text-xs text-zinc-500 mt-0.5">
             {!status ? 'Vérification…' : status.connected ? 'Connecté' : status.disabled ? 'Lié, en veille' : 'Non connecté'}
             {linked && status?.server_url ? <> · <span className="font-mono">{status.server_url}</span></> : null}

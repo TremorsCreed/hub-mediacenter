@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, Credential, TmdbKeyStatus, TmdbKeyTest } from '../api'
+import { api, AdminHealth, Credential, TmdbKeyStatus, TmdbKeyTest } from '../api'
+import ServiceDot from '../components/ServiceDot'
 import PlexAccountCard from '../components/PlexAccountCard'
 import JellyfinCard from '../components/JellyfinCard'
 import { Plus, Trash2, Save, X, KeyRound, Music2, Link2, Clapperboard, ExternalLink, Film, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react'
@@ -11,7 +12,18 @@ const EMPTY_SPOTIFY = { client_id: '', client_secret: '', redirect_uri: '' }
 const EMPTY_TRAKT = { client_id: '', client_secret: '' }
 const EMPTY_TMDB = { api_key: '' }
 
-const TYPE_LABEL: Record<CredType, string> = { xtream: 'profil Xtream', spotify_app: 'app Spotify', trakt_app: 'app Trakt', tmdb: 'clé TMDB' }
+const NEW_TITLE: Record<CredType, string> = { xtream: 'Nouvelle source IPTV', spotify_app: 'App Spotify du Hub', trakt_app: 'App Trakt du Hub', tmdb: 'Clé TMDB' }
+// Service du tableau de santé correspondant à chaque type d'identifiant.
+const HEALTH_KEY: Record<CredType, string> = { xtream: 'iptv', spotify_app: 'spotify', trakt_app: 'trakt', tmdb: 'tmdb' }
+const SINGLETONS: { type: CredType; name: string; hint: string }[] = [
+  { type: 'tmdb', name: 'TMDB', hint: '« Pour toi », affiches, import Netflix' },
+  { type: 'trakt_app', name: 'Trakt', hint: 'Synchronisation des listes et du « vu » par profil' },
+  { type: 'spotify_app', name: 'Spotify', hint: 'Musique par profil' },
+]
+
+function SectionTitle({ id, children }: { id: string; children: React.ReactNode }) {
+  return <h2 id={id} className="text-sm font-medium text-zinc-400 uppercase tracking-wider">{children}</h2>
+}
 
 function TypeIcon({ type, size }: { type: CredType; size: number }) {
   if (type === 'spotify_app') return <Music2 size={size} className="text-green-400" />
@@ -34,6 +46,7 @@ export default function Credentials() {
   const [tmdbStatus, setTmdbStatus] = useState<TmdbKeyStatus | null>(null)
   const [tmdbTest, setTmdbTest] = useState<TmdbKeyTest | null>(null)
   const [tmdbTesting, setTmdbTesting] = useState(false)
+  const [health, setHealth] = useState<AdminHealth | null>(null)
 
   // Pré-remplit le formulaire Xtream depuis une URL get.php / M3U
   // (ex. http://host:port/get.php?username=X&password=Y&output=ts)
@@ -55,23 +68,17 @@ export default function Credentials() {
   const load = async () => {
     setItems(await api.credentials.list())
     api.credentials.tmdbStatus().then(setTmdbStatus).catch(() => {})
+    api.admin.health().then(setHealth).catch(() => {})
   }
   useEffect(() => { load() }, [])
 
-  const startNew = () => setEditing({ name: '', type: 'xtream', data: { ...EMPTY_XTREAM } })
-  const startNewSpotify = () => setEditing({ name: 'Spotify app', type: 'spotify_app', data: { ...EMPTY_SPOTIFY } })
-  // Une seule app Trakt pour le Hub : on rouvre l'existante plutôt que d'en créer une 2e.
-  const startNewTrakt = () => {
-    const existing = items.find(c => c.type === 'trakt_app')
-    if (existing) startEdit(existing)
-    else setEditing({ name: 'Trakt app', type: 'trakt_app', data: { ...EMPTY_TRAKT } })
-  }
-
-  // Une seule clé TMDB pour le Hub, comme l'app Trakt.
-  const startNewTmdb = () => {
-    const existing = items.find(c => c.type === 'tmdb')
-    if (existing) startEdit(existing)
-    else { setTmdbTest(null); setEditing({ name: 'TMDB', type: 'tmdb', data: { ...EMPTY_TMDB } }) }
+  const startNew = () => { setSaveErr(null); setEditing({ name: '', type: 'xtream', data: { ...EMPTY_XTREAM } }) }
+  // TMDB, Trakt, Spotify : un seul de chaque pour le Hub.
+  const startSingleton = (type: CredType) => {
+    setTmdbTest(null); setSaveErr(null)
+    if (type === 'tmdb') setEditing({ name: 'TMDB', type, data: { ...EMPTY_TMDB } })
+    else if (type === 'trakt_app') setEditing({ name: 'Trakt app', type, data: { ...EMPTY_TRAKT } })
+    else setEditing({ name: 'Spotify app', type, data: { ...EMPTY_SPOTIFY } })
   }
 
   // Teste la clé saisie, ou à défaut celle que le Hub utilise déjà.
@@ -89,10 +96,10 @@ export default function Credentials() {
     data: c.type === 'tmdb'
       ? { ...EMPTY_TMDB }
       : c.type === 'spotify_app'
-      ? { client_id: c.data.client_id ?? '', client_secret: c.data.client_secret ?? '', redirect_uri: c.data.redirect_uri ?? '' }
+      ? { client_id: c.data.client_id ?? '', client_secret: '', redirect_uri: c.data.redirect_uri ?? '' }
       : c.type === 'trakt_app'
-      ? { client_id: c.data.client_id ?? '', client_secret: c.data.client_secret ?? '' }
-      : { server: c.data.server ?? '', user: c.data.user ?? '', pass: c.data.pass ?? '', ext: c.data.ext ?? 'ts' }
+      ? { client_id: c.data.client_id ?? '', client_secret: '' }
+      : { server: c.data.server ?? '', user: c.data.user ?? '', pass: '', ext: c.data.ext ?? 'ts' }
   }) }
 
   const save = async () => {
@@ -115,63 +122,33 @@ export default function Credentials() {
   }
 
   const remove = async (c: Credential) => {
-    if (!confirm(`Supprimer le profil "${c.name}" ?\nLes devices qui le référencent seront détachés.`)) return
+    const suite = c.type === 'xtream' ? '\nLes appareils qui utilisent cette source en seront détachés.' : ''
+    if (!confirm(`Supprimer « ${c.name} » ?${suite}`)) return
     await api.credentials.remove(c.id)
     await load()
   }
 
-  return (
-    <div className="space-y-4 max-w-2xl">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold tracking-tight">Identifiants</h1>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={startNew}
-            className="flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded transition-colors"
-          >
-            <Plus size={13} /> Xtream
-          </button>
-          <button
-            onClick={startNewSpotify}
-            className="flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded transition-colors"
-          >
-            <Music2 size={13} className="text-green-400" /> Spotify app
-          </button>
-          <button
-            onClick={startNewTrakt}
-            className="flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded transition-colors"
-          >
-            <Clapperboard size={13} className="text-red-400" /> Trakt app
-          </button>
-          <button
-            onClick={startNewTmdb}
-            className="flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded transition-colors"
-          >
-            <Film size={13} className="text-sky-400" /> TMDB
-          </button>
-        </div>
-      </div>
+  const savedSecret = (field: string) => !!items.find(c => c.id === editing?.id)?.data?.[`has_${field}`]
+  const svc = (key: string) => health?.services.find(x => x.key === key)
+  const sources = items.filter(c => c.type === 'xtream')
+  const editingIn = (types: CredType[]) => !!editing && types.includes(editing.type)
 
-      <p className="text-xs text-zinc-500">
-        Identifiants réutilisables : sources IPTV Xtream (à associer à un appareil), les apps Spotify et Trakt du Hub (une app chacune ; les membres y lient ensuite leur propre compte depuis leur profil), la clé TMDB (« Pour toi », affiches, import Netflix), puis, en bas de page, le serveur Jellyfin et le compte Plex.
-      </p>
-
-      {editing && (
+  const form = editing && (
         <div className="bg-zinc-900 border border-zinc-700 rounded-lg p-4 space-y-3">
           <div className="flex items-center gap-2">
             <TypeIcon type={editing.type} size={14} />
             <span className="text-sm font-medium">
-              {editing.id ? 'Modifier' : editing.type === 'xtream' ? 'Nouveau' : 'Nouvelle'} {TYPE_LABEL[editing.type]}
+              {editing.id ? `Modifier ${editing.name || 'cet identifiant'}` : NEW_TITLE[editing.type]}
             </span>
-            <button onClick={() => setEditing(null)} className="ml-auto text-zinc-500 hover:text-zinc-300"><X size={14} /></button>
+            <button onClick={() => setEditing(null)} aria-label="Fermer" className="ml-auto w-11 h-11 -my-2 -mr-2 flex items-center justify-center text-zinc-500 hover:text-zinc-300"><X size={14} /></button>
           </div>
           <div>
-            <label className="text-xs text-zinc-500 block mb-1">Nom du profil *</label>
+            <label className="text-xs text-zinc-500 block mb-1">Nom *</label>
             <input
               className="w-full bg-zinc-800 border border-zinc-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-500"
               value={editing.name}
               onChange={e => setEditing(s => s && { ...s, name: e.target.value })}
-              placeholder={editing.type === 'spotify_app' ? 'Spotify app' : editing.type === 'tmdb' ? 'TMDB' : 'Xtream principal'}
+              placeholder={editing.type === 'spotify_app' ? 'Spotify app' : editing.type === 'tmdb' ? 'TMDB' : 'Dispatcharr Famille'}
             />
           </div>
           {editing.type === 'tmdb' ? (() => {
@@ -235,6 +212,7 @@ export default function Credentials() {
                   type="password" autoComplete="off"
                   className="w-full bg-zinc-800 border border-zinc-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-500"
                   value={editing.data.client_secret}
+                  placeholder={savedSecret('client_secret') ? 'Laisse vide pour garder le secret actuel' : ''}
                   onChange={e => setEditing(s => s && { ...s, data: { ...s.data, client_secret: e.target.value } })}
                 />
               </div>
@@ -253,7 +231,8 @@ export default function Credentials() {
               <div>
                 <label className="text-xs text-zinc-500 block mb-1">Client Secret</label>
                 <input
-                  type="password"
+                  type="password" autoComplete="off"
+                  placeholder={savedSecret('client_secret') ? 'Laisse vide pour garder le secret actuel' : ''}
                   className="w-full bg-zinc-800 border border-zinc-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-500"
                   value={editing.data.client_secret}
                   onChange={e => setEditing(s => s && { ...s, data: { ...s.data, client_secret: e.target.value } })}
@@ -268,7 +247,7 @@ export default function Credentials() {
                   placeholder="http://127.0.0.1:8020/api/spotify/callback"
                 />
                 <p className="text-[10px] text-zinc-600 mt-1">
-                  Doit être déclaré à l'identique dans le dashboard Spotify. Spotify n'accepte http que pour 127.0.0.1 — en LAN/prod, utilise du https.
+                  Doit être déclaré à l'identique dans le dashboard Spotify. Spotify n'accepte http que pour 127.0.0.1 : sur le réseau local ou en production, utilise du https.
                 </p>
               </div>
             </div>
@@ -276,7 +255,7 @@ export default function Credentials() {
           <div className="space-y-3">
             {/* Import rapide depuis une URL get.php / M3U fournie par le provider */}
             <div className="bg-zinc-950/60 border border-zinc-800 rounded p-2.5">
-              <label className="text-[11px] text-zinc-500 flex items-center gap-1.5 mb-1.5"><Link2 size={12} /> Coller l'URL M3U / get.php du provider (pré-remplit tout)</label>
+              <label className="text-[11px] text-zinc-500 flex items-center gap-1.5 mb-1.5"><Link2 size={12} /> Coller l'URL M3U / get.php du fournisseur (pré-remplit tout)</label>
               <div className="flex gap-2">
                 <input
                   className="flex-1 bg-zinc-800 border border-zinc-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-500"
@@ -311,7 +290,8 @@ export default function Credentials() {
             <div>
               <label className="text-xs text-zinc-500 block mb-1">Mot de passe</label>
               <input
-                type="password"
+                type="password" autoComplete="off"
+                placeholder={savedSecret('pass') ? 'Vide = inchangé' : ''}
                 className="w-full bg-zinc-800 border border-zinc-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-zinc-500"
                 value={editing.data.pass}
                 onChange={e => setEditing(s => s && { ...s, data: { ...s.data, pass: e.target.value } })}
@@ -344,16 +324,9 @@ export default function Credentials() {
             </button>
           </div>
         </div>
-      )}
+      )
 
-      {items.length === 0 && !editing && (
-        <div className="text-sm text-zinc-600 py-12 text-center border border-dashed border-zinc-800 rounded">
-          Aucun identifiant. Crée-en un pour le partager entre plusieurs appareils.
-        </div>
-      )}
-
-      <div className="space-y-2">
-        {items.map(c => (
+  const row = (c: Credential) => (
           <div key={c.id} className={`flex items-center justify-between gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-4 py-3 hover:border-zinc-700 transition-colors ${c.enabled === false ? 'opacity-60' : ''}`}>
             <button onClick={() => startEdit(c)} className="text-left flex-1 min-w-0">
               <div className="text-sm font-medium flex items-center gap-2">
@@ -365,9 +338,10 @@ export default function Credentials() {
                   ? <>{c.data.has_key ? tmdbKeyLabel(c.data) : <span className="text-zinc-700">(clé non définie)</span>}</>
                   : c.type === 'spotify_app' || c.type === 'trakt_app'
                   ? <>{c.data.client_id ? `client_id ${String(c.data.client_id).slice(0, 8)}…` : <span className="text-zinc-700">(client_id non défini)</span>}</>
-                  : <>Xtream · {c.data.server || <span className="text-zinc-700">(serveur non défini)</span>}</>}
+                  : <>{c.data.server || <span className="text-zinc-700">(serveur non défini)</span>}</>}
               </div>
             </button>
+            {c.enabled !== false && <ServiceDot service={svc(HEALTH_KEY[c.type])} />}
             {c.type === 'xtream' && (
               <button
                 role="switch"
@@ -386,12 +360,59 @@ export default function Credentials() {
               <Trash2 size={15} />
             </button>
           </div>
-        ))}
+  )
+
+  return (
+    <div className="space-y-8 max-w-2xl">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Identifiants</h1>
+        <p className="text-xs text-zinc-500 mt-1">Les services dont le Hub a besoin, avec leur état. Clique sur une ligne pour la modifier.</p>
       </div>
 
-      <JellyfinCard />
+      <section aria-labelledby="s-lib" className="space-y-2">
+        <SectionTitle id="s-lib">Bibliothèque</SectionTitle>
+        <JellyfinCard service={svc('jellyfin')} />
+      </section>
 
-      <PlexAccountCard />
+      <section aria-labelledby="s-tv" className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <SectionTitle id="s-tv">TV en direct</SectionTitle>
+          <button onClick={startNew} className="h-11 flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 px-3 rounded transition-colors">
+            <Plus size={13} /> Source IPTV
+          </button>
+        </div>
+        {editingIn(['xtream']) && form}
+        {sources.length === 0 && !editingIn(['xtream']) && (
+          <p className="text-sm text-zinc-600 py-6 text-center border border-dashed border-zinc-800 rounded">
+            Aucune source IPTV. Ajoute ton Dispatcharr (ou un autre serveur Xtream).
+          </p>
+        )}
+        {sources.map(row)}
+      </section>
+
+      <section aria-labelledby="s-ext" className="space-y-2">
+        <SectionTitle id="s-ext">Services tiers</SectionTitle>
+        {editingIn(['tmdb', 'trakt_app', 'spotify_app']) && form}
+        {SINGLETONS.map(sg => {
+          const existing = items.find(c => c.type === sg.type)
+          if (existing) return row(existing)
+          return (
+            <button
+              key={sg.type}
+              onClick={() => startSingleton(sg.type)}
+              className="w-full min-h-11 flex items-center gap-2 border border-dashed border-zinc-800 hover:border-zinc-600 rounded-lg px-4 py-3 text-left transition-colors"
+            >
+              <TypeIcon type={sg.type} size={12} />
+              <span className="flex-1 min-w-0">
+                <span className="block text-sm text-zinc-300">{sg.name}</span>
+                <span className="block text-xs text-zinc-500">{sg.hint}</span>
+              </span>
+              <span className="text-xs text-amber-400 shrink-0 flex items-center gap-1"><Plus size={12} /> Configurer</span>
+            </button>
+          )
+        })}
+        <PlexAccountCard />
+      </section>
     </div>
   )
 }

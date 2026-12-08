@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { api, JellyfinConfigInfo } from '../api'
-import { AlertCircle, CheckCircle2, Loader2, Save, Undo2 } from 'lucide-react'
+import { api, JellyfinConfigInfo, ServiceState } from '../api'
+import { AlertCircle, CheckCircle2, ChevronDown, Loader2, Save, Undo2 } from 'lucide-react'
+import ServiceDot from './ServiceDot'
 
 // Serveur Jellyfin du Hub (Admin > Identifiants) : bibliothèque, reprise, pilotage des TV.
 // Les valeurs saisies ici priment sur les variables de la stack, qui restent en secours.
 // La clé n'est jamais renvoyée par le serveur : on n'en voit que les 4 derniers caractères.
-export default function JellyfinCard() {
+export default function JellyfinCard({ service }: { service?: { state: ServiceState; detail: string } }) {
+  const [open, setOpen] = useState(false)
   const [info, setInfo] = useState<JellyfinConfigInfo | null>(null)
   const [url, setUrl] = useState('')
   const [key, setKey] = useState('')
@@ -48,14 +50,24 @@ export default function JellyfinCard() {
 
   return (
     <section aria-labelledby="h-jellyfin" className="bg-zinc-900 border border-zinc-800 rounded-lg px-4 py-3 space-y-3">
-      <div>
-        <h2 id="h-jellyfin" className="text-sm font-medium">Serveur Jellyfin</h2>
-        <div className="text-xs text-zinc-500 mt-0.5">
-          {origin}
-          {info?.has_key ? <> · clé se terminant par <span className="font-mono">{info.key_hint}</span></> : null}
+      <button
+        onClick={() => setOpen(o => !o)}
+        aria-expanded={open}
+        aria-controls="jellyfin-form"
+        className="w-full min-h-11 flex items-center gap-3 text-left"
+      >
+        <div className="flex-1 min-w-0">
+          <h3 id="h-jellyfin" className="text-sm font-medium">Serveur Jellyfin</h3>
+          <div className="text-xs text-zinc-500 mt-0.5 truncate">
+            {info ? <><span className="font-mono">{info.url}</span> · </> : null}{origin}
+            {info?.has_key ? <> · clé se terminant par <span className="font-mono">{info.key_hint}</span></> : null}
+          </div>
         </div>
-      </div>
+        <ServiceDot service={service} />
+        <ChevronDown size={16} className={`text-zinc-500 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
+      </button>
 
+      {open && <div id="jellyfin-form" className="space-y-3">
       <p className="text-xs text-zinc-500">
         La bibliothèque du Hub, « Reprendre » et le pilotage des TV passent par ce serveur.
         L'adresse et la clé saisies ici priment sur celles de la stack et s'appliquent tout de suite, sans redéploiement.
@@ -123,6 +135,7 @@ export default function JellyfinCard() {
           {result.ok ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />} {result.message}
         </p>
       )}
+      </div>}
     </section>
   )
 }

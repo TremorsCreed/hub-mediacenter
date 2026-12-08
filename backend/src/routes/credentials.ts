@@ -72,6 +72,36 @@ async function tmdbKeyChanged(): Promise<void> {
   await db.execute("UPDATE reco_results SET started_at = 0 WHERE status = 'error'").catch(() => {})
 }
 
+// Champs secrets par type : jamais renvoyés à l'interface (remplacés par has_<champ>),
+// et conservés tels quels quand une modification les laisse vides.
+const SECRET_FIELDS: Record<string, string[]> = {
+  xtream: ['pass'],
+  spotify_app: ['client_secret'],
+  trakt_app: ['client_secret'],
+}
+const ALL_SECRETS = ['pass', 'client_secret']
+
+function maskSecrets(data: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...data }
+  for (const k of ALL_SECRETS) {
+    if (k in out) { out[`has_${k}`] = !!out[k]; delete out[k] }
+  }
+  return out
+}
+
+// Reprend en base les secrets laissés vides par le formulaire.
+async function keepStoredSecrets(id: string, type: string, data: Record<string, unknown>): Promise<void> {
+  const fields = SECRET_FIELDS[type]
+  if (!fields) return
+  const { rows } = await db.execute({ sql: 'SELECT data FROM credentials WHERE id = ?', args: [id] })
+  let stored: Record<string, unknown> = {}
+  try { stored = JSON.parse((rows[0] as any)?.data as string) || {} } catch {}
+  for (const k of fields) {
+    if (!data[k] && stored[k]) data[k] = stored[k]
+    delete data[`has_${k}`]
+  }
+}
+
 router.get('/', async (_req, res) => {
   const { rows } = await db.execute('SELECT id, name, type, data, created_at, updated_at FROM credentials ORDER BY name')
   res.json(rows.map((r: any) => {
@@ -79,7 +109,7 @@ router.get('/', async (_req, res) => {
     // La clé TMDB ne repart jamais vers l'interface : seulement son type et sa fin.
     // Une source IPTV désactivée est présentée comme une source xtream avec enabled = false.
     const disabled = r.type === 'xtream_disabled'
-    return { ...r, type: disabled ? 'xtream' : r.type, enabled: !disabled, data: r.type === 'tmdb' ? maskTmdbKey(String(data.api_key ?? '')) : data }
+    return { ...r, type: disabled ? 'xtream' : r.type, enabled: !disabled, data: r.type === 'tmdb' ? maskTmdbKey(String(data.api_key ?? '')) : maskSecrets(data) }
   }))
 })
 
@@ -144,6 +174,7 @@ router.put('/:id', async (req, res) => {
     if ('error' in r) return res.status(400).json({ error: r.error })
     parsed.data.data = r.data
   }
+  await keepStoredSecrets(req.params.id, parsed.data.type, parsed.data.data)
   // Une source IPTV désactivée (type xtream_disabled) le reste quand on la modifie.
   const { rows: curRows } = await db.execute({ sql: 'SELECT type FROM credentials WHERE id = ?', args: [req.params.id] })
   const disabled = (curRows[0] as any)?.type === 'xtream_disabled' && parsed.data.type === 'xtream'

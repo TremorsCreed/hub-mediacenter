@@ -46,9 +46,10 @@ async function jellyfinService(): Promise<Service> {
 }
 
 async function plexService(): Promise<Service> {
-  const base = { key: 'plex', label: 'Compte Plex (Découvrir)', link: '/admin/settings' }
-  const { rows } = await db.execute('SELECT auth_token, server_url FROM plex_config WHERE id = 1')
+  const base = { key: 'plex', label: 'Compte Plex (Découvrir)', link: '/admin/credentials' }
+  const { rows } = await db.execute('SELECT auth_token, parked_token, server_url FROM plex_config WHERE id = 1')
   const row = rows[0] as any
+  if (!row?.auth_token && row?.parked_token) return { ...base, state: 'off', detail: 'Désactivé dans Identifiants (compte toujours lié)' }
   return row?.auth_token
     ? { ...base, state: 'ok', detail: `Connecté${row.server_url ? ' · ' + row.server_url : ''}` }
     : { ...base, state: 'off', detail: 'Non connecté : la recherche Découvrir est limitée' }

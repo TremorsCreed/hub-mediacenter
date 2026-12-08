@@ -232,7 +232,8 @@ export async function mapLegacyPlexId(ratingKey: string, hubUserId: number | nul
   if (legacyCache.has(ratingKey)) return legacyCache.get(ratingKey)!
   let result: string | null = null
   try {
-    const { rows } = await db.execute('SELECT auth_token, server_url FROM plex_config WHERE id = 1')
+    // Lecture seule des métadonnées : fonctionne aussi quand le compte Plex est en veille.
+    const { rows } = await db.execute("SELECT COALESCE(NULLIF(auth_token, ''), parked_token) AS auth_token, server_url FROM plex_config WHERE id = 1")
     const cfg = rows[0] as any
     if (!cfg?.auth_token || !cfg?.server_url) return null
     const r = await fetch(`${cfg.server_url}/library/metadata/${ratingKey}?includeGuids=1&X-Plex-Token=${cfg.auth_token}`,

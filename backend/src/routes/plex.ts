@@ -26,7 +26,7 @@ async function getConfig() {
     await db.execute({ sql: 'UPDATE plex_config SET client_id = ? WHERE id = 1', args: [clientId] })
     row.client_id = clientId
   }
-  return row as { client_id: string; auth_token: string; server_url: string; server_machine_id: string }
+  return row as { client_id: string; auth_token: string; parked_token: string; server_url: string; server_machine_id: string }
 }
 
 // GET /api/plex/status
@@ -34,6 +34,8 @@ router.get('/status', async (_req, res) => {
   const cfg = await getConfig()
   res.json({
     connected: !!cfg.auth_token,
+    // Compte lié mais mis en veille depuis Admin > Identifiants.
+    disabled: !cfg.auth_token && !!cfg.parked_token,
     server_url: cfg.server_url || null,
     server_machine_id: cfg.server_machine_id || null,
   })
@@ -92,7 +94,7 @@ router.get('/pin/:id', requireAdmin, async (req, res) => {
   } catch {}
 
   await db.execute({
-    sql: 'UPDATE plex_config SET auth_token = ?, server_url = ?, server_machine_id = ?, updated_at = ? WHERE id = 1',
+    sql: "UPDATE plex_config SET auth_token = ?, parked_token = '', server_url = ?, server_machine_id = ?, updated_at = ? WHERE id = 1",
     args: [data.authToken, serverUrl, serverMachineId, Date.now()]
   })
 
@@ -101,8 +103,21 @@ router.get('/pin/:id', requireAdmin, async (req, res) => {
 
 // DELETE /api/plex/token — déconnexion
 router.delete('/token', requireAdmin, async (_req, res) => {
-  await db.execute("UPDATE plex_config SET auth_token = '', server_url = '', server_machine_id = '' WHERE id = 1")
+  await db.execute("UPDATE plex_config SET auth_token = '', parked_token = '', server_url = '', server_machine_id = '' WHERE id = 1")
   res.json({ ok: true })
+})
+
+// PUT /api/plex/enabled : met le compte Plex en veille (ou le réveille) sans le délier.
+// En veille : plus de Découvrir, de pilotage des clients Plex ni de suivi des sessions Plex.
+router.put('/enabled', requireAdmin, async (req, res) => {
+  const enabled = req.body?.enabled !== false
+  if (enabled) {
+    await db.execute("UPDATE plex_config SET auth_token = parked_token, parked_token = '', updated_at = " + Date.now() + " WHERE id = 1 AND parked_token <> ''")
+  } else {
+    await db.execute("UPDATE plex_config SET parked_token = auth_token, auth_token = '', updated_at = " + Date.now() + " WHERE id = 1 AND auth_token <> ''")
+  }
+  const cfg = await getConfig()
+  res.json({ ok: true, connected: !!cfg.auth_token, disabled: !cfg.auth_token && !!cfg.parked_token })
 })
 
 // GET /api/plex/resolve/:ratingKey — résout un rating key en slug watch.plex.tv

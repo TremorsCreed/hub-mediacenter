@@ -221,6 +221,9 @@ export async function initDb() {
     );
 
     INSERT INTO plex_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+    -- Compte Plex désactivé : le jeton est rangé ici et auth_token vidé, si bien que
+    -- tout le code qui lit auth_token voit « non connecté » sans autre changement.
+    ALTER TABLE plex_config ADD COLUMN IF NOT EXISTS parked_token TEXT NOT NULL DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS lb_games (
       id TEXT PRIMARY KEY,

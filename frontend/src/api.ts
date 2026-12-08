@@ -1167,7 +1167,8 @@ export const api = {
     // Médiathèque servie par Jellyfin depuis 2026-12 (mêmes formes que l'ancien /plex).
     // Le compte Plex (PIN, Découvertes) garde ses routes /plex.
     status: () => get<{ connected: boolean; server_url: string | null; server_machine_id: string | null }>('/jellyfin/status'),
-    plexStatus: () => get<{ connected: boolean; server_url: string | null; server_machine_id: string | null }>('/plex/status'),
+    plexStatus: () => get<PlexAccountStatus>('/plex/status'),
+    setEnabled: (enabled: boolean) => put<{ ok: boolean; connected: boolean; disabled: boolean }>('/plex/enabled', { enabled }),
     startPin: () => post<{ id: number; pin: string; auth_url: string }>('/plex/pin', {}),
     pollPin: (id: number) => get<{ done: boolean; server_url?: string }>(`/plex/pin/${id}`),
     disconnect: () => del<{ ok: boolean }>('/plex/token'),
@@ -1266,3 +1267,5 @@ export interface NetflixImportJob {
     trakt?: { linked: boolean; added_movies: number; added_episodes: number; not_found: number; error?: string }
   }
 }
+
+export interface PlexAccountStatus { connected: boolean; disabled?: boolean; server_url: string | null; server_machine_id: string | null }

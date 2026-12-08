@@ -94,11 +94,11 @@ export default function TraktLinkModal({ userId, name, onClose, onLinked }: {
             <div className="text-left space-y-3">
               <div className="flex items-center gap-2 text-sm font-medium"><KeyRound size={14} className="text-red-400" /> Clés de l'app Trakt de {name}</div>
               <p className="text-xs text-zinc-400">
-                Sur trakt.tv, connecté au compte de {name} : Settings, Your API Apps, puis New Application (Redirect URI : <span className="text-zinc-200 select-all">urn:ietf:wg:oauth:2.0:oob</span>). Copie ensuite le Client ID et le Client Secret ici.
+                Connecté à Trakt avec le compte de {name}, ouvre cette page (elle n'est pas dans les menus), clique sur New Application, donne un nom et mets comme Redirect URI : <span className="text-zinc-200 select-all">urn:ietf:wg:oauth:2.0:oob</span>. Copie ensuite le Client ID et le Client Secret ici.
               </p>
-              <a href="https://trakt.tv/oauth/applications" target="_blank" rel="noreferrer"
+              <a href="https://app.trakt.tv/oauth/applications/new" target="_blank" rel="noreferrer"
                 className="inline-flex items-center gap-1.5 text-amber-400 hover:text-amber-300 text-xs">
-                trakt.tv/oauth/applications <ExternalLink size={12} />
+                app.trakt.tv/oauth/applications/new <ExternalLink size={12} />
               </a>
               {keysErr && <p className="text-xs text-red-400">{keysErr}</p>}
               <div>

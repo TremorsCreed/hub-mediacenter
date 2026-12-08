@@ -145,7 +145,7 @@ router.put('/auth/app/:userId', async (req, res) => {
   const parsed = z.object({ client_id: z.string().trim().min(20), client_secret: z.string().trim().min(20) }).safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: 'Client ID et Client Secret requis (copiés depuis trakt.tv).' })
   const check = await checkClientId(parsed.data.client_id)
-  if (check === 'invalid') return res.status(400).json({ error: 'Trakt ne reconnaît pas ce Client ID. Vérifie-le sur trakt.tv > Settings > Your API Apps.' })
+  if (check === 'invalid') return res.status(400).json({ error: 'Trakt ne reconnaît pas ce Client ID. Vérifie-le sur app.trakt.tv/oauth/applications.' })
   if (check === 'unreachable') return res.status(502).json({ error: 'Trakt injoignable, réessaie dans un instant.' })
   await db.execute({
     sql: `INSERT INTO trakt_apps (user_id, client_id, client_secret, updated_at) VALUES (?, ?, ?, ?)

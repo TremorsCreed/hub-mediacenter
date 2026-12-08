@@ -98,10 +98,38 @@ export function isAmazonSystemApp(a: AppMeta): boolean {
   return a.package.startsWith('com.amazon.') || a.package.startsWith('amazon.') || /^amazon/i.test(a.label)
 }
 
+// Outils système et installateurs, masqués par défaut dans la rangée « Applications ».
+// Le test porte sur le nom (sans accents ni majuscules) ou sur le paquet. Les noms courts
+// et génériques (Fichiers, Téléchargements, Downloader) sont comparés en entier pour ne pas
+// attraper une vraie appli qui les contiendrait.
+const SYSTEM_APP_EXACT = new Set(['fichiers', 'telechargements', 'downloader', 'appstore', 'filelinked', 'apktime'])
+const SYSTEM_APP_PATTERNS: RegExp[] = [
+  /background apps/, /process list/, /economiseur d'?ecran/, /screen ?saver/, /launch on boot/,
+  /appstarter/, /verification (de l')?etat systeme/, /interface utilisateur du profil/,
+  /search\+? toolbar/, /kftv launcher/,
+]
+const SYSTEM_APP_PACKAGES: RegExp[] = [/\.appstarter/, /kftv/, /\.filelinked/, /apktime/, /\.downloader$/]
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+
+export function isDefaultSystemApp(a: AppMeta): boolean {
+  const name = fold(a.label || '')
+  if (SYSTEM_APP_EXACT.has(name)) return true
+  if (SYSTEM_APP_PATTERNS.some(r => r.test(name))) return true
+  const pkg = (a.package || '').toLowerCase()
+  return SYSTEM_APP_PACKAGES.some(r => r.test(pkg))
+}
+
+// Filtres automatiques : outils système (sauf si le profil les veut) et Amazon sur demande.
+function hiddenByFilter(a: AppMeta, p: AppsPrefs | undefined): boolean {
+  if (!p?.show_system && isDefaultSystemApp(a)) return true
+  return !!(p?.hide_amazon && isAmazonSystemApp(a))
+}
+
+// Un choix explicite du profil (affichée, puis masquée) l'emporte sur les filtres.
 export function isAppVisible(a: AppMeta, p: AppsPrefs | undefined): boolean {
   if (p?.shown?.includes(a.package)) return true
   if (p?.hidden?.includes(a.package)) return false
-  return !(p?.hide_amazon && isAmazonSystemApp(a))
+  return !hiddenByFilter(a, p)
 }
 
 // Applique l'ordre choisi : les apps listées d'abord dans cet ordre, puis les autres dans
@@ -136,8 +164,8 @@ export function toggleAppVisible(a: AppMeta, p: AppsPrefs | undefined): AppsPref
   if (isAppVisible(a, p)) { hidden.add(a.package); shown.delete(a.package) }
   else {
     hidden.delete(a.package)
-    // Encore masquée par le filtre Amazon : on la force visible.
-    if (p?.hide_amazon && isAmazonSystemApp(a)) shown.add(a.package)
+    // Encore masquée par un filtre (système ou Amazon) : on la force visible.
+    if (hiddenByFilter(a, p)) shown.add(a.package)
   }
   return { ...p, hidden: [...hidden], shown: [...shown] }
 }

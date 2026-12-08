@@ -68,6 +68,7 @@ export interface AppsPrefs {
   hidden?: string[]      // masquées explicitement
   shown?: string[]       // affichées explicitement malgré le filtre Amazon
   hide_amazon?: boolean  // masque les apps système Amazon (Prime Video reste)
+  show_system?: boolean  // réaffiche les outils système masqués par défaut (Fichiers, Downloader…)
 }
 
 // Élément « Reprendre » (continue watching) issu de playback_progress.

@@ -4,7 +4,7 @@ import { api, gameCoverUrl, GameApiError, type GameRom, Device, Favorite, Progre
 import CompanionFicheCard from '../components/CompanionFicheCard'
 import Artwork from '../components/Artwork'
 import { ArtworkRef, ownArtworkUrl, useDominantColor, rgba } from '../lib/artwork'
-import { useAppMeta, appName, AppLogo, AppMeta, appIconUrl, useDeviceApps, launchApp, orderApps, isAppVisible, isAmazonSystemApp, moveAppOrder, toggleAppVisible } from '../lib/apps'
+import { useAppMeta, appName, AppLogo, AppMeta, appIconUrl, useDeviceApps, launchApp, orderApps, isAppVisible, isAmazonSystemApp, isDefaultSystemApp, moveAppOrder, toggleAppVisible } from '../lib/apps'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { useUser, initials } from '../UserContext'
 import { useFavorites } from '../FavoritesContext'
@@ -16,7 +16,7 @@ import { FAMILY_META, recoTopMix, useReco, useRecoWatch } from '../lib/reco'
 import type { RecoCard, RecoFamily, RecoVerdict } from '../api'
 import {
   Heart, Play, Loader2, Tv, Film, Gamepad2, MonitorPlay, Radio, Compass, ListMusic,
-  RotateCcw, Settings2, ArrowUp, ArrowDown, X, Youtube, Bookmark, TrendingUp, Dices, LayoutGrid, Eye, EyeOff, WandSparkles, ArrowRight,
+  RotateCcw, Settings2, ArrowUp, ArrowDown, X, Youtube, Bookmark, TrendingUp, Dices, LayoutGrid, Eye, EyeOff, WandSparkles, ArrowRight, ChevronDown, ChevronUp,
 } from 'lucide-react'
 
 // ── Rangées disponibles + ordre par défaut ───────────────────────────────────
@@ -35,13 +35,21 @@ const RAIL_META: Record<RailId, { label: string }> = {
   ondeck: { label: 'À suivre sur Jellyfin' },
   quick: { label: 'Accès rapide' },
 }
+// Ordre des profils sans préférences enregistrées. Suggestions « Pour toi » : le mélange
+// court est actif par défaut, les rangées par famille sont proposées dans la
+// personnalisation (désactivées, en fin de liste).
 const DEFAULT_RAILS: { id: RailId; on: boolean }[] = [
-  { id: 'current', on: true }, { id: 'resume', on: true },
-  // Suggestions « Pour toi » : le mélange court est actif par défaut, les rangées par
-  // famille sont proposées dans la personnalisation.
-  { id: 'reco_top', on: true }, { id: 'reco_suite', on: false }, { id: 'reco_series', on: false }, { id: 'reco_films', on: false },
-  { id: 'games', on: true }, { id: 'apps', on: true }, { id: 'favorites', on: true }, { id: 'default_playlist', on: true }, { id: 'ondeck', on: true }, { id: 'quick', on: true },
+  { id: 'current', on: true }, { id: 'resume', on: true }, { id: 'reco_top', on: true },
+  { id: 'ondeck', on: true }, { id: 'games', on: true }, { id: 'favorites', on: true },
+  { id: 'default_playlist', on: true }, { id: 'quick', on: true }, { id: 'apps', on: true },
+  { id: 'reco_suite', on: false }, { id: 'reco_series', on: false }, { id: 'reco_films', on: false },
 ]
+// Rangée précédente pour l'insertion d'une rangée absente des préférences d'un profil
+// (par défaut, celle qui la précède dans DEFAULT_RAILS). Les rangées de famille restent
+// groupées derrière « Pour toi ».
+const INSERT_AFTER: Partial<Record<RailId, RailId>> = { reco_suite: 'reco_top', reco_series: 'reco_suite', reco_films: 'reco_series' }
+// Taille de la rangée « Applications » avant « Tout afficher ».
+const APPS_COLLAPSED = 12
 
 const KIND_LABEL: Record<string, string> = { series: 'Série', show: 'Série', playlist: 'Playlist', movie: 'Film', vod: 'Film' }
 
@@ -58,15 +66,17 @@ function normalizeRails(prefs: DashboardPrefs | null | undefined): { id: RailId;
   const seen = new Set(stored.map(r => r.id))
   const out = stored.length ? stored : [...DEFAULT_RAILS]
   const added = new Set<RailId>(stored.length ? DEFAULT_RAILS.filter(d => !seen.has(d.id)).map(d => d.id) : DEFAULT_RAILS.map(d => d.id))
-  // « Reprendre » (lecture en cours) est prioritaire : toujours en tête de l'Accueil.
+  // « Reprendre » (lecture en cours) est prioritaire : en tête de l'Accueil pour les profils
+  // qui ont des préférences. Sans préférences, l'ordre par défaut s'applique tel quel.
   const ri = out.findIndex(r => r.id === 'resume')
-  if (ri > 0) { const [r] = out.splice(ri, 1); out.unshift(r) }
+  if (stored.length && ri > 0) { const [r] = out.splice(ri, 1); out.unshift(r) }
   // Rangée ajoutée depuis (ex. « Applications ») : placée juste après celle qui la
   // précède dans l'ordre par défaut, pas en bout de page, sinon les profils qui ont
   // déjà réordonné leurs rangées ne la trouveraient pas.
   if (stored.length) DEFAULT_RAILS.forEach((d, i) => {
     if (seen.has(d.id)) return
-    const prevIdx = i > 0 ? out.findIndex(r => r.id === DEFAULT_RAILS[i - 1].id) : -1
+    const prevId = INSERT_AFTER[d.id] ?? (i > 0 ? DEFAULT_RAILS[i - 1].id : undefined)
+    const prevIdx = prevId ? out.findIndex(r => r.id === prevId) : -1
     out.splice(prevIdx + 1, 0, d)
   })
   // « Pour toi » arrive juste après « Reprendre » quand le profil la découvre (nouveau
@@ -168,7 +178,7 @@ function GameResumeCard({ g, busy, onPlay }: { g: GameRom; busy: boolean; onPlay
       <div className="flex gap-1.5 mt-1.5">
         <button onClick={onPlay} disabled={busy}
           title="Lance le jeu dans FrontStation sur le lecteur choisi"
-          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 disabled:opacity-40">
+          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 min-h-11 md:min-h-0 rounded bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 disabled:opacity-40">
           <Play size={13} fill="currentColor" /> Jouer
         </button>
       </div>
@@ -218,6 +228,7 @@ export default function UserDashboard() {
   const [rails, setRails] = useState(() => normalizeRails(currentUser?.dashboard_prefs))
   const [appsPrefs, setAppsPrefs] = useState<AppsPrefs | undefined>(() => currentUser?.dashboard_prefs?.apps)
   const [editingApps, setEditingApps] = useState(false)
+  const [appsExpanded, setAppsExpanded] = useState(false)
   const [autoplay, setAutoplay] = useState(currentUser?.autoplay_next ?? true)
   // URL réellement affichée par le hero : sert à en extraire la teinte dominante (le
   // repli généré est une image comme une autre, donc le hero reste coloré sans visuel).
@@ -323,6 +334,7 @@ export default function UserDashboard() {
   const orderedApps = orderApps(deviceApps, appsPrefs)
   const visibleApps = orderedApps.filter(a => isAppVisible(a, appsPrefs))
   const hasAmazonApps = deviceApps.some(isAmazonSystemApp)
+  const hasSystemApps = deviceApps.some(isDefaultSystemApp)
   const moveRail = (i: number, dir: number) => {
     const j = i + dir
     if (j < 0 || j >= rails.length) return
@@ -465,12 +477,29 @@ export default function UserDashboard() {
 
   // ── Hero : le dernier média en cours, sinon le 1er « à suivre » Plex ────────
   const heroResume = resume[0]
-  const heroOnDeck = !heroResume ? onDeck[0] : undefined
+  // Rien à reprendre : la première carte « à la une » de Pour toi (déjà chargée par les
+  // rangées de suggestions, aucun appel en plus), sinon le 1er « à suivre ».
+  const heroReco = !heroResume && !resumeLoading ? reco.data?.featured?.[0] : undefined
+  const heroOnDeck = !heroResume && !heroReco ? onDeck[0] : undefined
+  // Le titre du bandeau n'est pas répété en tête de « Reprendre » ; « À suivre » ne montre
+  // pas non plus ce qui est déjà repris (bandeau compris).
+  const resumeRail = heroResume ? resume.slice(1) : resume
+  const normTitle = (t?: string | null) => (t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+  const resumeTitles = resume.map(r => normTitle(r.title)).filter(t => t.length > 1)
+  const onDeckRail = onDeck.filter(it => {
+    const show = normTitle(it.grandparentTitle ?? it.title)
+    return !(show.length > 1 && resumeTitles.some(t => t === show || t.startsWith(`${show} `) || t.startsWith(`${show}:`) || t.startsWith(`${show} -`)))
+  })
   const hero = heroResume
     ? {
         art: { thumb: heroResume.thumb, app: heroResume.app, title: heroResume.title, kind: heroResume.iptv_type, mediaId: heroResume.media_id, mediaUri: heroResume.media_uri } as ArtworkRef,
         kicker: isNextUp(heroResume) ? 'Épisode suivant' : 'Reprendre la lecture', title: heroResume.title ?? 'Lecture', percent: heroResume.percent,
         remain: heroResume.duration - heroResume.position, cta: isNextUp(heroResume) ? 'Regarder' : 'Reprendre', action: () => resumePlay(heroResume),
+      }
+    : heroReco
+    ? {
+        art: { thumb: heroReco.poster, title: heroReco.title, kind: heroReco.kind === 'tv' ? 'series' : 'movie' } as ArtworkRef,
+        kicker: 'Pour toi', title: heroReco.title, percent: 0, remain: 0, cta: 'Découvrir', action: () => navigate('/pour-toi'),
       }
     : heroOnDeck
       ? {
@@ -484,7 +513,7 @@ export default function UserDashboard() {
   const enabled = rails.filter(r => r.on).map(r => r.id)
 
   return (
-    <div className="space-y-7 w-full">
+    <div className="space-y-7 w-full max-w-full pb-24 md:pb-0">
       {/* En-tête */}
       <div className="flex items-center gap-3 flex-wrap">
         {currentUser && (
@@ -566,13 +595,13 @@ export default function UserDashboard() {
           )
         }
         if (id === 'resume') {
-          if (!resume.length) {
-            if (!resumeLoading) return null
+          if (!resumeRail.length) {
+            if (!resumeLoading || resume.length) return null
             return <Rail key={id} icon={RotateCcw} title={RAIL_META.resume.label}><RailLoading wide /></Rail>
           }
           return (
-            <Rail key={id} icon={RotateCcw} title={RAIL_META.resume.label} count={resume.length}>
-              {resume.map(it => {
+            <Rail key={id} icon={RotateCcw} title={RAIL_META.resume.label} count={resumeRail.length}>
+              {resumeRail.map(it => {
                 const busy = launching === `resume:${it.media_key}`
                 // Hors Hub : relançable dès qu'on connaît l'app. « Depuis le début »
                 // reste impossible, on ne pilote pas le lecteur de ces apps.
@@ -615,16 +644,16 @@ export default function UserDashboard() {
                   <div className="flex gap-1.5 mt-1.5">
                     <button onClick={() => resumePlay(it)} disabled={busy || noResume}
                       title={viaApp && !targetsMedia(it) ? `Rouvre ${appLabel(appMeta, it.package)} : l'app reprend là où elle en était` : undefined}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 disabled:opacity-40">
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 min-h-11 md:min-h-0 rounded bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 disabled:opacity-40">
                       <Play size={13} fill="currentColor" /> {viaApp && !targetsMedia(it) ? `Ouvrir ${appLabel(appMeta, it.package)}` : 'Reprendre'}
                     </button>
                     <button onClick={() => resumePlay(it, true)} disabled={busy || (viaApp && !targetsMedia(it))} title="Relancer depuis le début"
-                      className="inline-flex items-center justify-center px-2 py-1.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs hover:border-zinc-500 disabled:opacity-40">
+                      className="inline-flex items-center justify-center px-2 py-1.5 min-h-11 min-w-11 md:min-h-0 md:min-w-0 rounded bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs hover:border-zinc-500 disabled:opacity-40">
                       <RotateCcw size={13} />
                     </button>
                   </div>
                   <button onClick={() => removeProgress(it.media_key)} title="Retirer de Reprendre"
-                    className="reveal tap-target absolute top-1.5 right-1.5 w-7 h-7 flex items-center justify-center rounded-full bg-black/55 backdrop-blur-sm hover:bg-black/75">
+                    className="reveal tap-target absolute top-1.5 right-1.5 w-11 h-11 md:w-7 md:h-7 flex items-center justify-center rounded-full bg-black/55 backdrop-blur-sm hover:bg-black/75">
                     <X size={14} className="text-white/90" />
                   </button>
                   </div>
@@ -669,11 +698,10 @@ export default function UserDashboard() {
           )
         }
         if (id === 'favorites') {
+          if (!favorites.length) return null
           return (
             <Rail key={id} icon={Heart} title={RAIL_META.favorites.label} count={favorites.length}>
-              {favorites.length === 0 ? (
-                <div className="text-sm text-zinc-600 py-6">Ajoute des chaînes, films ou jeux avec le ♥ dans le catalogue.</div>
-              ) : favorites.map(f => {
+              {favorites.map(f => {
                 const busy = launching === `${f.app}:${f.ref_id}`
                 const Icon = APP_ICON[f.app] ?? Tv
                 return (
@@ -695,7 +723,7 @@ export default function UserDashboard() {
                       </div>
                     </button>
                     <button onClick={() => toggle(f)} title="Retirer des favoris"
-                      className="tap-target reveal absolute top-1.5 right-1.5 w-7 h-7 flex items-center justify-center rounded-full bg-black/55 backdrop-blur-sm hover:bg-black/75">
+                      className="tap-target reveal absolute top-1.5 right-1.5 w-11 h-11 md:w-7 md:h-7 flex items-center justify-center rounded-full bg-black/55 backdrop-blur-sm hover:bg-black/75">
                       <Heart size={14} className="text-red-500" fill="currentColor" />
                     </button>
                   </div>
@@ -713,7 +741,7 @@ export default function UserDashboard() {
           const dpId = defaultPlaylist.id
           const surpriseBtn = (
             <button onClick={surprise} title="Lancer un titre au hasard"
-              className="inline-flex items-center gap-1.5 px-3 h-8 rounded-full bg-amber-500/15 text-amber-300 text-xs font-semibold hover:bg-amber-500/25 transition-colors">
+              className="inline-flex items-center gap-1.5 px-3 h-11 md:h-8 rounded-full bg-amber-500/15 text-amber-300 text-xs font-semibold hover:bg-amber-500/25 transition-colors">
               <Dices size={14} /> Au hasard
             </button>
           )
@@ -754,14 +782,19 @@ export default function UserDashboard() {
           )
         }
         if (id === 'ondeck') {
-          if (!onDeck.length) {
-            if (!onDeckLoading) return null
+          if (!onDeckRail.length) {
+            if (!onDeckLoading || onDeck.length) return null
             return <Rail key={id} icon={Film} title={RAIL_META.ondeck.label}><RailLoading wide /></Rail>
           }
           return (
-            <Rail key={id} icon={Film} title={RAIL_META.ondeck.label} count={onDeck.length}>
-              {onDeck.map(it => {
+            <Rail key={id} icon={Film} title={RAIL_META.ondeck.label} count={onDeckRail.length}>
+              {onDeckRail.map(it => {
                 const busy = launching === `ondeck:${it.ratingKey}`
+                // Un film n'a pas de saison : le sous-titre répéterait le titre.
+                const epPrefix = it.parentIndex != null && it.index != null ? `S${it.parentIndex}E${it.index} · ` : ''
+                const mainTitle = it.grandparentTitle ?? it.title
+                const subTitle = `${epPrefix}${it.title}`
+                const showSub = !!epPrefix || normTitle(it.title) !== normTitle(mainTitle)
                 return (
                   <button key={it.ratingKey} onClick={() => onDeckPlay(it)} disabled={busy}
                     className="hover-pop group relative w-60 shrink-0 snap-start text-left disabled:opacity-50">
@@ -778,8 +811,8 @@ export default function UserDashboard() {
                       )}
                       {busy && <div className="absolute inset-0 bg-black/70 flex items-center justify-center"><Loader2 size={20} className="animate-spin text-amber-400" /></div>}
                     </div>
-                    <div className="text-sm mt-1.5 truncate">{it.grandparentTitle ?? it.title}</div>
-                    <div className="text-[11px] text-zinc-500">{it.parentIndex != null && it.index != null ? `S${it.parentIndex}E${it.index} · ` : ''}{it.title}</div>
+                    <div className="text-sm mt-1.5 truncate">{mainTitle}</div>
+                    {showSub && <div className="text-[11px] text-zinc-500 truncate">{subTitle}</div>}
                   </button>
                 )
               })}
@@ -794,12 +827,13 @@ export default function UserDashboard() {
               {hasAmazonApps && (
                 <button onClick={() => saveAppsPrefs({ ...appsPrefs, hide_amazon: !appsPrefs?.hide_amazon })}
                   title="Masquer les apps système Amazon (Prime Video reste affichée)"
-                  className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-xs font-semibold transition-colors ${appsPrefs?.hide_amazon ? 'bg-amber-500/25 text-amber-200' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}>
+                  className={`inline-flex items-center gap-1.5 px-3 h-11 md:h-8 rounded-full text-xs font-semibold transition-colors ${appsPrefs?.hide_amazon ? 'bg-amber-500/25 text-amber-200' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}>
                   {appsPrefs?.hide_amazon ? <EyeOff size={14} /> : <Eye size={14} />} {appsPrefs?.hide_amazon ? 'Amazon masquées' : 'Masquer Amazon'}
                 </button>
               )}
               <button onClick={() => setEditingApps(true)} title="Ordre et apps affichées"
-                className="w-8 h-8 inline-flex items-center justify-center rounded-full bg-zinc-800 text-zinc-300 hover:bg-zinc-700">
+                aria-label="Ordre et apps affichées"
+                className="w-11 h-11 md:w-8 md:h-8 inline-flex items-center justify-center rounded-full bg-zinc-800 text-zinc-300 hover:bg-zinc-700">
                 <Settings2 size={14} />
               </button>
             </div>
@@ -807,7 +841,7 @@ export default function UserDashboard() {
           return (
             <Rail key={id} icon={LayoutGrid} title={RAIL_META.apps.label} count={visibleApps.length} headerExtra={appsHeader}>
               {!visibleApps.length && <div className="text-sm text-zinc-500 py-6">Toutes les apps sont masquées : la roue permet d'en réafficher.</div>}
-              {visibleApps.map(a => {
+              {(appsExpanded ? visibleApps : visibleApps.slice(0, APPS_COLLAPSED)).map(a => {
                 const busy = launching === `app:${a.package}`
                 const banner = a.has_banner ? appIconUrl(appMeta, a.package, 'banner') ?? `/api/apps/${encodeURIComponent(a.package)}/icon?variant=banner&v=${a.v}` : null
                 const icon = `/api/apps/${encodeURIComponent(a.package)}/icon?v=${a.v}`
@@ -836,6 +870,13 @@ export default function UserDashboard() {
                   </button>
                 )
               })}
+              {visibleApps.length > APPS_COLLAPSED && (
+                <button onClick={() => setAppsExpanded(v => !v)} aria-expanded={appsExpanded}
+                  className="hover-pop shrink-0 w-44 aspect-video snap-start rounded-lg border border-dashed border-zinc-700 hover:border-amber-500/60 text-zinc-400 hover:text-amber-400 flex flex-col items-center justify-center gap-1.5 transition-colors self-start">
+                  {appsExpanded ? <ChevronUp size={20} aria-hidden /> : <ChevronDown size={20} aria-hidden />}
+                  <span className="text-xs font-medium">{appsExpanded ? 'Réduire' : `Tout afficher (${visibleApps.length - APPS_COLLAPSED} de plus)`}</span>
+                </button>
+              )}
             </Rail>
           )
         }
@@ -895,19 +936,22 @@ export default function UserDashboard() {
             className="bg-zinc-900 border border-zinc-700 rounded-xl w-full max-w-md shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
               <h3 className="font-semibold">Personnaliser</h3>
-              <button onClick={() => setEditing(false)} className="text-zinc-500 hover:text-white"><X size={18} /></button>
+              <button onClick={() => setEditing(false)} aria-label="Fermer" className="inline-flex items-center justify-center min-w-11 min-h-11 md:min-w-0 md:min-h-0 text-zinc-500 hover:text-white"><X size={18} /></button>
             </div>
             <div className="p-5 space-y-2">
               <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-semibold mb-1">Rangées (ordre + visibilité)</div>
               {rails.map((r, i) => (
                 <div key={r.id} className="flex items-center gap-2 bg-zinc-800/60 rounded-lg px-3 py-2">
-                  <span className="flex-1 text-sm">{RAIL_META[r.id].label}</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm">{RAIL_META[r.id].label}</div>
+                    {r.id === 'favorites' && <div className="text-[11px] text-zinc-500">Vide, la rangée est masquée. Ajoute des chaînes, films ou jeux avec le ♥ dans le catalogue.</div>}
+                  </div>
                   <button onClick={() => moveRail(i, -1)} disabled={i === 0} aria-label="Monter"
-                    className="w-8 h-8 inline-flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-zinc-700 disabled:opacity-30"><ArrowUp size={15} /></button>
+                    className="w-11 h-11 md:w-8 md:h-8 inline-flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-zinc-700 disabled:opacity-30"><ArrowUp size={15} /></button>
                   <button onClick={() => moveRail(i, 1)} disabled={i === rails.length - 1} aria-label="Descendre"
-                    className="w-8 h-8 inline-flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-zinc-700 disabled:opacity-30"><ArrowDown size={15} /></button>
+                    className="w-11 h-11 md:w-8 md:h-8 inline-flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-zinc-700 disabled:opacity-30"><ArrowDown size={15} /></button>
                   <button onClick={() => toggleRail(r.id)} role="switch" aria-checked={r.on} aria-label={`Afficher ${RAIL_META[r.id].label}`}
-                    className={`relative w-10 h-6 rounded-full transition-colors ${r.on ? 'bg-amber-500' : 'bg-zinc-600'}`}>
+                    className={`relative w-10 h-6 shrink-0 rounded-full transition-colors max-md:before:absolute max-md:before:-inset-2.5 max-md:before:content-[''] ${r.on ? 'bg-amber-500' : 'bg-zinc-600'}`}>
                     <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${r.on ? 'translate-x-4' : 'translate-x-0.5'}`} />
                   </button>
                 </div>
@@ -919,7 +963,7 @@ export default function UserDashboard() {
                   <div className="text-[11px] text-zinc-500">Lance l'épisode suivant en fin de série (compte à rebours)</div>
                 </div>
                 <button onClick={toggleAutoplay} role="switch" aria-checked={autoplay} aria-label="Autoplay épisode suivant"
-                  className={`relative w-10 h-6 rounded-full transition-colors shrink-0 ${autoplay ? 'bg-amber-500' : 'bg-zinc-600'}`}>
+                  className={`relative w-10 h-6 rounded-full transition-colors shrink-0 max-md:before:absolute max-md:before:-inset-2.5 max-md:before:content-[''] ${autoplay ? 'bg-amber-500' : 'bg-zinc-600'}`}>
                   <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${autoplay ? 'translate-x-4' : 'translate-x-0.5'}`} />
                 </button>
               </div>
@@ -938,7 +982,7 @@ export default function UserDashboard() {
                 <h3 className="font-semibold">Applications</h3>
                 <div className="text-[11px] text-zinc-500">Ordre et visibilité, pour ton profil</div>
               </div>
-              <button onClick={() => setEditingApps(false)} className="text-zinc-500 hover:text-white"><X size={18} /></button>
+              <button onClick={() => setEditingApps(false)} aria-label="Fermer" className="inline-flex items-center justify-center min-w-11 min-h-11 md:min-w-0 md:min-h-0 text-zinc-500 hover:text-white"><X size={18} /></button>
             </div>
             {hasAmazonApps && (
               <div className="flex items-center gap-2 mx-5 mt-4 bg-zinc-800/60 rounded-lg px-3 py-2">
@@ -947,8 +991,20 @@ export default function UserDashboard() {
                   <div className="text-[11px] text-zinc-500">Apps système des Fire TV ; Prime Video reste affichée</div>
                 </div>
                 <button onClick={() => saveAppsPrefs({ ...appsPrefs, hide_amazon: !appsPrefs?.hide_amazon })} role="switch" aria-checked={!!appsPrefs?.hide_amazon} aria-label="Masquer les apps Amazon"
-                  className={`relative w-10 h-6 rounded-full transition-colors shrink-0 ${appsPrefs?.hide_amazon ? 'bg-amber-500' : 'bg-zinc-600'}`}>
+                  className={`relative w-10 h-6 rounded-full transition-colors shrink-0 max-md:before:absolute max-md:before:-inset-2.5 max-md:before:content-[''] ${appsPrefs?.hide_amazon ? 'bg-amber-500' : 'bg-zinc-600'}`}>
                   <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${appsPrefs?.hide_amazon ? 'translate-x-4' : 'translate-x-0.5'}`} />
+                </button>
+              </div>
+            )}
+            {hasSystemApps && (
+              <div className="flex items-center gap-2 mx-5 mt-4 bg-zinc-800/60 rounded-lg px-3 py-2">
+                <div className="flex-1">
+                  <div className="text-sm">Afficher les apps système</div>
+                  <div className="text-[11px] text-zinc-500">Outils masqués par défaut (Fichiers, Téléchargements, Downloader, économiseur d'écran…)</div>
+                </div>
+                <button onClick={() => saveAppsPrefs({ ...appsPrefs, show_system: !appsPrefs?.show_system })} role="switch" aria-checked={!!appsPrefs?.show_system} aria-label="Afficher les apps système"
+                  className={`relative w-10 h-6 rounded-full transition-colors shrink-0 max-md:before:absolute max-md:before:-inset-2.5 max-md:before:content-[''] ${appsPrefs?.show_system ? 'bg-amber-500' : 'bg-zinc-600'}`}>
+                  <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${appsPrefs?.show_system ? 'translate-x-4' : 'translate-x-0.5'}`} />
                 </button>
               </div>
             )}
@@ -960,11 +1016,11 @@ export default function UserDashboard() {
                     <AppLogo meta={appMeta} pkg={a.package} size={22} />
                     <span className="flex-1 text-sm truncate" title={a.package}>{a.label}</span>
                     <button onClick={() => saveAppsPrefs({ ...appsPrefs, order: moveAppOrder(orderedApps, i, -1, appsPrefs) })} disabled={i === 0} aria-label={`Monter ${a.label}`}
-                      className="w-8 h-8 inline-flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-zinc-700 disabled:opacity-30"><ArrowUp size={15} /></button>
+                      className="w-11 h-11 md:w-8 md:h-8 inline-flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-zinc-700 disabled:opacity-30"><ArrowUp size={15} /></button>
                     <button onClick={() => saveAppsPrefs({ ...appsPrefs, order: moveAppOrder(orderedApps, i, 1, appsPrefs) })} disabled={i === orderedApps.length - 1} aria-label={`Descendre ${a.label}`}
-                      className="w-8 h-8 inline-flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-zinc-700 disabled:opacity-30"><ArrowDown size={15} /></button>
+                      className="w-11 h-11 md:w-8 md:h-8 inline-flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-zinc-700 disabled:opacity-30"><ArrowDown size={15} /></button>
                     <button onClick={() => saveAppsPrefs(toggleAppVisible(a, appsPrefs))} role="switch" aria-checked={on} aria-label={`Afficher ${a.label}`}
-                      className={`relative w-10 h-6 rounded-full transition-colors shrink-0 ${on ? 'bg-amber-500' : 'bg-zinc-600'}`}>
+                      className={`relative w-10 h-6 rounded-full transition-colors shrink-0 max-md:before:absolute max-md:before:-inset-2.5 max-md:before:content-[''] ${on ? 'bg-amber-500' : 'bg-zinc-600'}`}>
                       <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${on ? 'translate-x-4' : 'translate-x-0.5'}`} />
                     </button>
                   </div>

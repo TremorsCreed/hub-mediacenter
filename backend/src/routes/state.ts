@@ -178,7 +178,7 @@ router.get('/progress', async (req, res) => {
   // ?all=1 : relâche le plancher (un film à peine entamé compte aussi) et élargit la
   // fenêtre — utilisé pour « reprendre une playlist » où même 1 min comptée doit reprendre.
   const all = req.query.all === '1'
-  const limit = all ? 200 : 24
+  const limit = all ? 200 : 12
   // On ne filtre pas la position/durée en SQL : pour Plex elles sont remplacées par les
   // valeurs serveur (la position stockée via l'agent n'est pas fiable). On borne en JS
   // APRÈS enrichissement.
@@ -211,8 +211,23 @@ router.get('/progress', async (req, res) => {
   // rangée par profil, et les vidéos regardées en masse sur la Shield noyaient la rangée.
   // La reprise d'une playlist (?all=1) les garde.
   const isYoutube = (r: any) => /youtube/i.test(String(r.app ?? '')) || /youtube/i.test(String(r.package ?? ''))
+  // Rangée « Reprendre » de l'accueil (pas ?all=1) : seulement des films et épisodes qu'on
+  // peut vraiment relancer. On écarte la musique et les lecteurs audio, les médias lancés
+  // hors Hub sans lien profond (le bouton ne ferait qu'ouvrir l'app) et ce qu'il reste
+  // moins d'une minute à regarder. Rien n'est supprimé en base : c'est un simple filtre.
+  const isAudio = (r: any) => /spotify|deezer|tidal|soundcloud|podcast|audible|audiobook|qobuz|pandora|napster|music|musique/i.test(`${r.app ?? ''} ${r.package ?? ''}`)
+  const DEEP_LINK_PKGS = ['com.crunchyroll.crunchyroid']
+  const relaunchable = (r: any) => {
+    if (r.plex_id || r.iptv_stream_id) return true
+    if (!r.package) return false
+    return !!r.media_uri || (!!r.media_id && DEEP_LINK_PKGS.includes(String(r.package)))
+  }
+  const MIN_REMAINING_MS = 60000
   const inWindow = enriched.filter(r => {
-    if (!all && isYoutube(r)) return false
+    if (!all) {
+      if (isYoutube(r) || isAudio(r) || !relaunchable(r)) return false
+      if (!(r.duration - r.position >= MIN_REMAINING_MS)) return false
+    }
     if (!(r.duration > 0)) return false
     // Épisode suivant enchaîné par l'app : à peine entamé par définition, on le garde.
     const low = Number(r.next_up) === 1 || (all ? r.position > 30000 : r.position > r.duration * 0.02)

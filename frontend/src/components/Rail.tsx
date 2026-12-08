@@ -8,7 +8,7 @@ export function Rail({ icon: Icon, title, count, headerExtra, children }: { icon
   const scroll = (dir: number) => ref.current?.scrollBy({ left: dir * ref.current.clientWidth * 0.8, behavior: 'smooth' })
   return (
     <section>
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex items-center gap-x-2 gap-y-1 mb-3 flex-wrap">
         <Icon size={15} className="text-amber-400" />
         <h2 className="text-sm font-medium uppercase tracking-widest text-zinc-400">{title}</h2>
         {count != null && <span className="text-xs text-zinc-600">{count}</span>}
@@ -16,11 +16,11 @@ export function Rail({ icon: Icon, title, count, headerExtra, children }: { icon
           {headerExtra}
           <div className="hidden sm:flex gap-1">
             <button onClick={() => scroll(-1)} aria-label="Précédent"
-              className="inline-flex items-center justify-center w-8 h-8 rounded-full text-zinc-500 hover:text-white hover:bg-zinc-800 transition-colors">
+              className="inline-flex items-center justify-center w-11 h-11 md:w-8 md:h-8 rounded-full text-zinc-500 hover:text-white hover:bg-zinc-800 transition-colors">
               <ChevronLeft size={16} />
             </button>
             <button onClick={() => scroll(1)} aria-label="Suivant"
-              className="inline-flex items-center justify-center w-8 h-8 rounded-full text-zinc-500 hover:text-white hover:bg-zinc-800 transition-colors">
+              className="inline-flex items-center justify-center w-11 h-11 md:w-8 md:h-8 rounded-full text-zinc-500 hover:text-white hover:bg-zinc-800 transition-colors">
               <ChevronRight size={16} />
             </button>
           </div>

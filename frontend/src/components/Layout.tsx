@@ -17,7 +17,7 @@ const fmtBuild = (iso?: string) => (iso ? iso.slice(5, 16).replace('T', ' ') : '
 // un catalogue absent n'apparaît pas, un catalogue masqué apparaît seulement en mode
 // gestion. Ajouter un catalogue = une ligne ici + la clé dans api.ts/routes/catalogs.ts.
 const CATALOGS: { key: CatalogKey; label: string; to: string; icon: typeof Compass }[] = [
-  { key: 'discover', label: 'Discover', to: '/catalog/discover', icon: Compass },
+  { key: 'discover', label: 'Découvrir', to: '/catalog/discover', icon: Compass },
   { key: 'iptv', label: 'IPTV', to: '/catalog/iptv', icon: Radio },
   { key: 'plex', label: 'Jellyfin', to: '/catalog/plex', icon: Film },
   { key: 'launchbox', label: 'LaunchBox', to: '/catalog/launchbox', icon: Gamepad2 },
@@ -185,7 +185,7 @@ export default function Layout() {
             ? <div className="border-t border-zinc-800/60 mx-2 my-2" />
             : <div className="flex items-center gap-3 px-5 pt-3 pb-1 text-[10px] uppercase tracking-widest text-zinc-600 font-medium">
                 <Library size={11} strokeWidth={2} />
-                Catalog
+                Catalogue
                 {hiddenCatalogs.length > 0 && (
                   <button
                     onClick={() => setManageCatalogs(v => !v)}
@@ -257,9 +257,9 @@ export default function Layout() {
             )}
           </NavLink>
 
-          <NavLink to="/history" title={showCollapsed ? 'History' : undefined} className={linkClass}>
+          <NavLink to="/history" title={showCollapsed ? 'Historique' : undefined} className={linkClass}>
             <History size={15} strokeWidth={1.8} />
-            {!showCollapsed && 'History'}
+            {!showCollapsed && 'Historique'}
           </NavLink>
 
           <NavLink to="/admin" title={showCollapsed ? 'Admin' : undefined} className={linkClass}>

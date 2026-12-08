@@ -4,7 +4,7 @@ import { Readable } from 'stream'
 import { db } from '../db'
 import { absUrl, absAnyConfig, absConfigFor, absFetch, absJson, AbsError, type AbsConfig } from '../modules/audiobookshelf'
 import { getStreamSecret } from '../modules/registry'
-import { sendPlayCommand, isConnected } from '../ws'
+import { sendPlayCommand, isConnected, addMediaListener, type MediaState } from '../ws'
 import { ensureAwake } from '../wake'
 import type { WsPlayCommand } from '../types'
 
@@ -77,6 +77,15 @@ function names(v: any): string {
   return typeof v === 'string' ? v : ''
 }
 
+// Numéro du tome dans sa série, quand Audiobookshelf le donne.
+function seqOf(li: any): string | null {
+  const md = li?.media?.metadata ?? {}
+  const v = li?.sequence ?? md.series?.sequence ?? (Array.isArray(md.series) ? md.series[0]?.sequence : null)
+  if (v != null && String(v).trim()) return String(v).trim()
+  const m = /#\s*([\d.]+)\s*$/.exec(String(md.seriesName ?? ''))
+  return m ? m[1] : null
+}
+
 function summarize(li: any) {
   const md = li?.media?.metadata ?? {}
   return {
@@ -85,6 +94,7 @@ function summarize(li: any) {
     author: String(md.authorName ?? names(md.authors) ?? ''),
     series: (md.seriesName ?? names(md.series)) || null,
     duration_s: Number(li?.media?.duration ?? 0),
+    sequence: seqOf(li),
   }
 }
 
@@ -264,6 +274,14 @@ router.get('/stream/:id/:index', async (req, res) => {
   } catch (e) { if (!res.headersSent) fail(res, e); else res.destroy() }
 })
 
+// Nom d'un fichier tel que le lecteur de l'appareil l'affiche. Le « 12/49 » sert aussi au
+// Hub à savoir quel fichier joue quand l'appareil remonte sa position.
+function trackLabel(book: Book, index: number): string {
+  const t = book.tracks[index]
+  const chap = book.chapters.find(c => Math.abs(c.start_s - t.start_s) < 2)?.title
+  return `${book.title} · ${index + 1}/${book.tracks.length}${chap ? ` · ${chap}` : ''}`
+}
+
 // Adresse du Hub vue depuis un appareil du réseau. Derrière le frontend, l'en-tête
 // Host arrive sans port : on remet alors celui du backend.
 function hubBase(req: any): string {
@@ -282,11 +300,12 @@ router.get('/playlist/:id.m3u', async (req, res) => {
     const book = await loadBook(cfg, req.params.id)
     const from = Math.max(0, parseInt(String(req.query.from ?? '0'), 10) || 0)
     const qs = `u=${owner}&exp=${encodeURIComponent(String(req.query.exp))}&sig=${encodeURIComponent(String(req.query.sig))}`
+    const at = Math.max(0, Math.floor(Number(req.query.at ?? 0)) || 0)
     const lines = ['#EXTM3U']
     for (const t of book.tracks.slice(from)) {
-      // Titre affiché par le lecteur : le chapitre s'il existe, sinon « Livre, partie N ».
-      const chap = book.chapters.find(c => Math.abs(c.start_s - t.start_s) < 2)?.title
-      lines.push(`#EXTINF:${Math.round(t.duration_s)},${book.title} - ${chap || `partie ${t.index + 1}`}`)
+      lines.push(`#EXTINF:${Math.round(t.duration_s)},${trackLabel(book, t.index)}`)
+      // Reprise à la seconde dans le premier fichier (option comprise par VLC, PC et Android).
+      if (t.index === from && at > 0) lines.push(`#EXTVLCOPT:start-time=${at}`)
       lines.push(`${hubBase(req)}/api/audiobookshelf/stream/${encodeURIComponent(book.id)}/${t.index}?${qs}`)
     }
     res.setHeader('Content-Type', 'audio/x-mpegurl')
@@ -345,7 +364,7 @@ router.post('/items/:id/play', async (req, res) => {
     const single = book.tracks.length === 1
     const stream_url = single
       ? `${base}/api/audiobookshelf/stream/${encodeURIComponent(book.id)}/0?${qs}`
-      : `${base}/api/audiobookshelf/playlist/${encodeURIComponent(book.id)}.m3u?${qs}&from=${idx}`
+      : `${base}/api/audiobookshelf/playlist/${encodeURIComponent(book.id)}.m3u?${qs}&from=${idx}&at=${Math.floor(within)}`
 
     await ensureAwake(deviceId)
     if (!isConnected(deviceId)) return res.status(503).json({ error: 'Cet appareil ne répond pas.' })
@@ -353,14 +372,107 @@ router.post('/items/:id/play', async (req, res) => {
     const cmd: WsPlayCommand = {
       type: 'play', catalog_id: `abs:${book.id}`, app: 'iptv', title: book.title,
       stream_url, iptv_type: 'vod', iptv_container: single ? book.tracks[0].ext : 'm3u',
-      player: 'vlc', resume_ms: Math.round(within * 1000), requester: 'manual',
+      // Liste de lecture : la reprise est écrite dans la liste elle-même (start-time).
+      player: 'vlc', resume_ms: single ? Math.round(within * 1000) : 0, requester: 'manual',
+      audio: true,
     }
     if (!sendPlayCommand(deviceId, cmd)) return res.status(503).json({ error: 'Cet appareil ne répond pas.' })
+    sessions.set(deviceId, { bookId: book.id, userId: uid(req)!, title: book.title, author: book.author, tracks: book.tracks.map(t => ({ start_s: t.start_s, duration_s: t.duration_s })), total: book.duration_s, idx, lastSave: 0, startedAt: Date.now() })
     await db.execute({
       sql: `INSERT INTO playback_history (device_id, catalog_id, app, title, started_at, requester, user_id) VALUES (?, ?, 'audiobookshelf', ?, ?, 'manual', ?)`,
       args: [deviceId, `abs:${book.id}`, book.title, Date.now(), uid(req)],
     }).catch(() => {})
     res.json({ ok: true, title: book.title, device_id: deviceId, resumed_at_s: pos, tracks: book.tracks.length })
+  } catch (e) { fail(res, e) }
+})
+
+// ── Suivi d'un livre lu sur un appareil ─────────────────────────────────────
+// L'agent remonte la position DANS le fichier en cours. Le Hub retrouve le fichier (par
+// le « 12/49 » du titre, sinon par sa durée), en déduit la position dans le livre, et
+// l'enregistre pour le profil qui a lancé l'écoute.
+interface Session { bookId: string; userId: number; title: string; author: string; tracks: { start_s: number; duration_s: number }[]; total: number; idx: number; lastSave: number; startedAt: number }
+const sessions = new Map<string, Session>()
+const SESSION_SAVE_MS = 15000
+
+async function saveSession(s: Session, global: number): Promise<void> {
+  const finished = global >= s.total - 20
+  await upsertProgress(s.userId, s.bookId, { current_s: Math.min(global, s.total), duration_s: s.total, finished, title: s.title, author: s.author })
+  const cfg = await absConfigFor(s.userId)
+  if (cfg) await absFetch(cfg, `/api/me/progress/${encodeURIComponent(s.bookId)}`, { method: 'PATCH', body: { currentTime: global, duration: s.total, progress: Math.min(1, global / s.total), isFinished: finished } }).catch(() => {})
+}
+
+addMediaListener((deviceId: string, m: MediaState | null): boolean => {
+  const s = sessions.get(deviceId)
+  if (!s) return false
+  if (!m) { sessions.delete(deviceId); return true }
+  const title = m.title ?? ''
+  // Un autre média a pris la place sur l'appareil : le livre n'est plus suivi.
+  const num = /(\d+)\/(\d+)/.exec(title)
+  const ours = title.includes(s.title) || (num && Number(num[2]) === s.tracks.length)
+  if (title && !ours && Date.now() - s.startedAt > 20000) { sessions.delete(deviceId); return false }
+  if (num && Number(num[2]) === s.tracks.length) s.idx = Math.min(s.tracks.length - 1, Math.max(0, Number(num[1]) - 1))
+  else if (m.duration > 0 && s.tracks.length > 1) {
+    // Pas de numéro dans le titre : on cherche, à partir du fichier courant, celui qui a cette durée.
+    const d = m.duration / 1000
+    const j = s.tracks.findIndex((t, i) => i >= s.idx && Math.abs(t.duration_s - d) < 2)
+    if (j >= 0) s.idx = j
+  }
+  if (m.state !== 'playing' && m.state !== 'paused') return true
+  const global = s.tracks[s.idx].start_s + m.position / 1000
+  const due = Date.now() - s.lastSave > SESSION_SAVE_MS || m.state === 'paused'
+  if (due && global > 1 && Date.now() - s.lastSave > 3000) { s.lastSave = Date.now(); void saveSession(s, global).catch(() => {}) }
+  return true
+})
+
+// ── Séries et collections ───────────────────────────────────────────────────
+// Audiobookshelf renvoie les livres avec chaque série ou collection : on garde le tout
+// quelques minutes pour ouvrir un groupe sans rappeler le serveur.
+interface Group { id: string; name: string; description: string; books: ReturnType<typeof summarize>[] }
+const groupCache = new Map<string, { at: number; groups: Group[] }>()
+const GROUP_TTL_MS = 5 * 60 * 1000
+
+async function loadGroups(cfg: Cfg, library: string, kind: 'series' | 'collections'): Promise<Group[]> {
+  const ck = `${cfg.api_key}:${library}:${kind}`
+  const hit = groupCache.get(ck)
+  if (hit && Date.now() - hit.at < GROUP_TTL_MS) return hit.groups
+  const groups: Group[] = []
+  for (let page = 0; page < 20; page++) {
+    const r = await absJson<any>(cfg, `/api/libraries/${encodeURIComponent(library)}/${kind}?limit=100&page=${page}${kind === 'series' ? '&sort=name' : ''}`)
+    const results: any[] = r.results ?? []
+    for (const g of results) {
+      const books = (g.books ?? []).map((li: any) => summarize(li))
+      if (kind === 'series') books.sort((a: any, b: any) => (parseFloat(a.sequence ?? '') || 9999) - (parseFloat(b.sequence ?? '') || 9999) || a.title.localeCompare(b.title))
+      groups.push({ id: String(g.id), name: String(g.name ?? 'Sans nom'), description: String(g.description ?? '').replace(/<[^>]+>/g, ' ').trim(), books })
+    }
+    if (results.length < 100 || groups.length >= Number(r.total ?? 0)) break
+  }
+  groupCache.set(ck, { at: Date.now(), groups })
+  return groups
+}
+
+// GET /groups/:kind?library= : séries ou collections, avec nombre de livres et couverture.
+router.get('/groups/:kind', async (req, res) => {
+  const cfg = await cfgOr409(req, res); if (!cfg) return
+  const kind = req.params.kind === 'collections' ? 'collections' : req.params.kind === 'series' ? 'series' : null
+  const library = String(req.query.library ?? '')
+  if (!kind || !library) return res.status(400).json({ error: 'Demande incomplète.' })
+  try {
+    const groups = await loadGroups(cfg, library, kind)
+    res.json(groups.filter(g => g.books.length > 0).map(g => ({ id: g.id, name: g.name, count: g.books.length, cover_id: g.books[0].id, duration_s: g.books.reduce((t, b) => t + b.duration_s, 0) })))
+  } catch (e) { fail(res, e) }
+})
+
+// GET /groups/:kind/:id?library= : les livres d'une série (dans l'ordre des tomes) ou d'une collection.
+router.get('/groups/:kind/:id', async (req, res) => {
+  const cfg = await cfgOr409(req, res); if (!cfg) return
+  const kind = req.params.kind === 'collections' ? 'collections' : req.params.kind === 'series' ? 'series' : null
+  const library = String(req.query.library ?? '')
+  if (!kind || !library) return res.status(400).json({ error: 'Demande incomplète.' })
+  try {
+    const g = (await loadGroups(cfg, library, kind)).find(x => x.id === req.params.id)
+    if (!g) return res.status(404).json({ error: 'Introuvable.' })
+    const progress = await progressMap(uid(req))
+    res.json({ id: g.id, name: g.name, description: g.description, books: g.books.map(b => ({ ...b, progress: progress[b.id] ?? null })) })
   } catch (e) { fail(res, e) }
 })
 

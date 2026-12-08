@@ -17,6 +17,8 @@ export interface WsPlayCommand extends WsMessage {
   stream_url?: string
   external_url?: string
   external_platform?: string
+  resume_ms?: number   // position de départ (ms)
+  audio?: boolean      // contenu sans image (livre audio)
   requester: string
 }
 
@@ -35,4 +37,6 @@ export type LaunchResult =
 export interface PlayContext {
   cmd: WsPlayCommand
   onState: (status: 'playing' | 'stopped' | 'error', extra?: { app?: string }) => void
+  // État détaillé du lecteur (position, durée, titre), remonté au Hub pour la reprise.
+  onMedia?: (s: { state: 'playing' | 'paused' | 'stopped'; title: string; positionMs: number; durationMs: number }) => void
 }

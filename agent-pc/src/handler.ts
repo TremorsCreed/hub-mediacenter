@@ -26,7 +26,12 @@ export async function handlePlay(ctx: PlayContext) {
           result = { kind: 'error', reason: 'no stream_url (hub should pre-build for PC)' }
           break
         }
-        result = await launchVlc(url, true)
+        result = await launchVlc(url, {
+          // Un livre audio n'a pas d'image : pas de plein écran.
+          fullscreen: cmd.audio !== true,
+          startSeconds: cmd.resume_ms ? cmd.resume_ms / 1000 : 0,
+          onStatus: s => ctx.onMedia?.(s),
+        })
         break
       }
       case 'external': {

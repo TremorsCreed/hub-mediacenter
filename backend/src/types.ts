@@ -93,5 +93,6 @@ export interface WsPlayCommand extends WsMessage {
   media_id?: string           // identifiant du média publié par l'app (lien profond reconstruit par l'agent)
   player?: string             // lecteur IPTV préféré : 'auto' | 'justplayer' | 'mxplayer' | 'vlc' | 'tivimate'
   resume_ms?: number          // position de départ (ms) — transfert « continuer sur… » / reprise
+  audio?: boolean             // contenu sans image (livre audio) : pas de plein écran
   requester: RequesterType
 }

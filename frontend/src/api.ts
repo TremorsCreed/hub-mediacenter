@@ -48,7 +48,9 @@ export interface AdminModule {
 
 // ── Livres audio (module Audiobookshelf) ─────────────────────────────────────
 export interface AbsProgress { current_s: number; duration_s: number; finished: boolean; updated_at: number }
-export interface AbsBookSummary { id: string; title: string; author: string; series: string | null; duration_s: number; progress: AbsProgress | null }
+export interface AbsBookSummary { id: string; title: string; author: string; series: string | null; sequence?: string | null; duration_s: number; progress: AbsProgress | null }
+export type AbsGroupKind = 'series' | 'collections'
+export interface AbsGroup { id: string; name: string; count: number; cover_id: string; duration_s: number }
 export interface AbsTrack { index: number; start_s: number; duration_s: number; title: string; url: string }
 export interface AbsBook extends AbsBookSummary {
   narrator: string; description: string; year: string | null
@@ -999,6 +1001,9 @@ export const api = {
     items: (library: string, q = '', page = 0) =>
       get<{ total: number; page: number; limit: number; items: AbsBookSummary[] }>(`/audiobookshelf/items?library=${encodeURIComponent(library)}&q=${encodeURIComponent(q)}&page=${page}`),
     continueListening: () => get<AbsBookSummary[]>('/audiobookshelf/continue'),
+    groups: (kind: AbsGroupKind, library: string) => get<AbsGroup[]>(`/audiobookshelf/groups/${kind}?library=${encodeURIComponent(library)}`),
+    group: (kind: AbsGroupKind, id: string, library: string) =>
+      get<{ id: string; name: string; description: string; books: AbsBookSummary[] }>(`/audiobookshelf/groups/${kind}/${encodeURIComponent(id)}?library=${encodeURIComponent(library)}`),
     book: (id: string) => get<AbsBook>(`/audiobookshelf/items/${encodeURIComponent(id)}`),
     saveProgress: (id: string, current_s: number, duration_s: number, finished = false) =>
       put<{ ok: boolean; finished: boolean; synced: boolean }>(`/audiobookshelf/progress/${encodeURIComponent(id)}`, { current_s, duration_s, finished }),

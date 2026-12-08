@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, Headphones, Loader2, Pause, Play, RotateCcw, RotateCw, Search, Tv, X } from 'lucide-react'
-import { api, absCoverUrl, playbackTargets, AbsBook, AbsBookSummary, Device } from '../api'
+import { AlertCircle, ArrowLeft, Headphones, Loader2, Pause, Play, RotateCcw, RotateCw, Search, Tv, X } from 'lucide-react'
+import { api, absCoverUrl, playbackTargets, AbsBook, AbsBookSummary, AbsGroup, AbsGroupKind, Device } from '../api'
 import { useCurrentDeviceId } from '../usePersistentDevice'
 import { useModalA11y } from '../useModalA11y'
 
@@ -16,7 +16,7 @@ function Cover({ id, title, className = '' }: { id: string; title: string; class
   return <img src={absCoverUrl(id)} alt="" loading="lazy" onError={() => setBroken(true)} className={`object-cover bg-zinc-800 ${className}`} title={title} />
 }
 
-function BookTile({ b, onOpen }: { b: AbsBookSummary; onOpen: () => void }) {
+function BookTile({ b, onOpen, showTome = false }: { b: AbsBookSummary; onOpen: () => void; showTome?: boolean }) {
   const pct = b.progress && b.progress.duration_s > 0 ? Math.min(100, (b.progress.current_s / b.progress.duration_s) * 100) : 0
   return (
     <button onClick={onOpen} className="group text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
@@ -26,7 +26,21 @@ function BookTile({ b, onOpen }: { b: AbsBookSummary; onOpen: () => void }) {
         {pct > 0 && !b.progress?.finished && <div className="absolute inset-x-0 bottom-0 h-1 bg-black/60"><div className="h-full bg-amber-500" style={{ width: `${pct}%` }} /></div>}
       </div>
       <div className="mt-1.5 text-sm font-medium leading-snug line-clamp-2">{b.title}</div>
-      <div className="text-xs text-zinc-500 truncate">{b.author}</div>
+      <div className="text-xs text-zinc-500 truncate">{showTome && b.sequence ? `Tome ${b.sequence} · ` : ''}{b.author}</div>
+    </button>
+  )
+}
+
+// Tuile d'une série ou d'une collection : la couverture de son premier livre.
+function GroupTile({ g, onOpen }: { g: AbsGroup; onOpen: () => void }) {
+  return (
+    <button onClick={onOpen} className="group text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
+      <div className="relative aspect-square rounded-lg overflow-hidden border border-zinc-800 group-hover:border-zinc-600 transition-colors">
+        <Cover id={g.cover_id} title={g.name} className="w-full h-full" />
+        <span className="absolute bottom-1.5 right-1.5 text-[11px] bg-black/75 text-white rounded px-1.5 py-0.5">{g.count} livre{g.count > 1 ? 's' : ''}</span>
+      </div>
+      <div className="mt-1.5 text-sm font-medium leading-snug line-clamp-2">{g.name}</div>
+      <div className="text-xs text-zinc-500 truncate">{human(g.duration_s)}</div>
     </button>
   )
 }
@@ -230,6 +244,10 @@ export default function Audiobooks() {
   const [openId, setOpenId] = useState<string | null>(null)
   const [playing, setPlaying] = useState<{ book: AbsBook; at: number } | null>(null)
   const [devices, setDevices] = useState<Device[]>([])
+  // Onglet courant, liste des séries ou collections, et groupe ouvert.
+  const [tab, setTab] = useState<'books' | AbsGroupKind>('books')
+  const [groups, setGroups] = useState<AbsGroup[] | null>(null)
+  const [group, setGroup] = useState<{ kind: AbsGroupKind; name: string; description: string; books: AbsBookSummary[] } | null>(null)
   const deviceId = useCurrentDeviceId()
   const device = playbackTargets(devices).find(d => d.id === deviceId) ?? null
 
@@ -244,7 +262,7 @@ export default function Audiobooks() {
   useEffect(() => { loadRecent() }, [loadRecent])
 
   // Recherche déclenchée 350 ms après la dernière frappe.
-  useEffect(() => { const t = setTimeout(() => setQuery(q.trim()), 350); return () => clearTimeout(t) }, [q])
+  useEffect(() => { const t = setTimeout(() => { setQuery(q.trim()); if (q.trim()) setTab('books') }, 350); return () => clearTimeout(t) }, [q])
 
   useEffect(() => {
     if (!library) return
@@ -256,6 +274,20 @@ export default function Audiobooks() {
       .finally(() => { if (!stale) setLoading(false) })
     return () => { stale = true }
   }, [library, query])
+
+  // Séries ou collections de la bibliothèque, chargées à l'ouverture de l'onglet.
+  useEffect(() => {
+    setGroup(null)
+    if (tab === 'books' || !library) return
+    let stale = false
+    setGroups(null)
+    api.abs.groups(tab, library).then(g => { if (!stale) { setGroups(g); setErr(null) } }).catch(e => { if (!stale) { setGroups([]); explain(e) } })
+    return () => { stale = true }
+  }, [tab, library])
+
+  const openGroup = (kind: AbsGroupKind, g: AbsGroup) => {
+    api.abs.group(kind, g.id, library).then(r => setGroup({ kind, name: r.name, description: r.description, books: r.books })).catch(explain)
+  }
 
   const more = async () => {
     setLoading(true)
@@ -287,7 +319,42 @@ export default function Audiobooks() {
         </div>
       )}
 
-      {!query && recent.length > 0 && (
+      <div role="tablist" aria-label="Affichage" className="flex gap-1 border-b border-zinc-800">
+        {([['books', 'Livres'], ['series', 'Séries'], ['collections', 'Collections']] as const).map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`h-11 px-4 text-sm border-b-2 -mb-px transition-colors ${tab === k ? 'border-amber-500 text-white' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab !== 'books' && !group && (
+        <section className="space-y-2">
+          {!groups && !err && <p className="text-sm text-zinc-500 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Chargement…</p>}
+          {groups && groups.length === 0 && !err && (
+            <p className="text-sm text-zinc-500">
+              {tab === 'series' ? 'Aucune série dans cette bibliothèque. Les séries viennent des informations des livres dans Audiobookshelf.' : 'Aucune collection visible pour ce compte. Les collections se créent dans Audiobookshelf.'}
+            </p>
+          )}
+          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8 gap-3">
+            {(groups ?? []).map(g => <GroupTile key={g.id} g={g} onOpen={() => openGroup(tab, g)} />)}
+          </div>
+        </section>
+      )}
+
+      {tab !== 'books' && group && (
+        <section className="space-y-3">
+          <button onClick={() => setGroup(null)} className="h-11 flex items-center gap-1.5 text-sm text-zinc-400 hover:text-white">
+            <ArrowLeft size={15} /> {group.kind === 'series' ? 'Toutes les séries' : 'Toutes les collections'}
+          </button>
+          <h2 className="text-lg font-bold">{group.name} <span className="text-sm font-normal text-zinc-500">· {group.books.length} livre{group.books.length > 1 ? 's' : ''}</span></h2>
+          {group.description && <p className="text-sm text-zinc-400 max-w-3xl">{group.description}</p>}
+          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8 gap-3">
+            {group.books.map(b => <BookTile key={b.id} b={b} showTome={group.kind === 'series'} onOpen={() => setOpenId(b.id)} />)}
+          </div>
+        </section>
+      )}
+
+      {tab === 'books' && !query && recent.length > 0 && (
         <section aria-labelledby="abs-recent" className="space-y-2">
           <h2 id="abs-recent" className="text-xs uppercase tracking-wider text-zinc-500">Reprendre</h2>
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8 gap-3">
@@ -296,7 +363,7 @@ export default function Audiobooks() {
         </section>
       )}
 
-      <section aria-labelledby="abs-all" className="space-y-2">
+      {tab === 'books' && <section aria-labelledby="abs-all" className="space-y-2">
         <h2 id="abs-all" className="text-xs uppercase tracking-wider text-zinc-500">
           {query ? `Résultats pour « ${query} »` : 'Tous les livres'}{total > 0 ? ` · ${total}` : ''}
         </h2>
@@ -312,7 +379,7 @@ export default function Audiobooks() {
             {loading && <Loader2 size={14} className="animate-spin" />} Voir plus
           </button>
         )}
-      </section>
+      </section>}
 
       {openId && <BookSheet id={openId} device={device} onClose={() => setOpenId(null)} onListen={(book, at) => { setPlaying({ book, at }); setOpenId(null) }} />}
       {playing && <Player key={playing.book.id + ':' + playing.at} book={playing.book} startAt={playing.at} onClose={() => { setPlaying(null); loadRecent() }} onProgress={loadRecent} />}

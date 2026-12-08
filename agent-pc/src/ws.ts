@@ -90,6 +90,13 @@ function handleMessage(msg: WsMessage) {
       handlePlay({
         cmd: msg as WsPlayCommand,
         onState: (status, extra) => sendState(status, (msg as WsPlayCommand).catalog_id, extra?.app),
+        // Même message 'media' que l'agent Android : le Hub suit la lecture de la même façon.
+        onMedia: (m) => {
+          if (ws?.readyState !== WebSocket.OPEN) return
+          ws.send(JSON.stringify(m.state === 'stopped'
+            ? { type: 'media', state: 'stopped' }
+            : { type: 'media', state: m.state, app: (msg as WsPlayCommand).app, title: m.title, position: m.positionMs, duration: m.durationMs, seekable: true, package: 'vlc' }))
+        },
       })
       break
     case 'stop':

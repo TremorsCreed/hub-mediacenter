@@ -48,6 +48,18 @@ export interface MediaState {
 }
 export const mediaStates = new Map<string, MediaState>()
 
+// Écouteur d'état branché par un module (ex. Livres audio) : il reçoit chaque tick de
+// lecture, ou null à l'arrêt. S'il répond true, le média est le sien et le suivi
+// générique (playback_progress) le laisse tranquille.
+export type MediaListener = (deviceId: string, state: MediaState | null) => boolean
+const mediaListeners: MediaListener[] = []
+export function addMediaListener(fn: MediaListener) { mediaListeners.push(fn) }
+function notifyMediaListeners(deviceId: string, state: MediaState | null): boolean {
+  let claimed = false
+  for (const fn of mediaListeners) { try { if (fn(deviceId, state)) claimed = true } catch { /* un module ne casse pas le suivi */ } }
+  return claimed
+}
+
 // Dernier média lancé par device (posé par /play) : catalog_id + titre. En mémoire et
 // NON réinitialisé par le register agent → source fiable pour résoudre les métadonnées,
 // MAIS validée contre le titre réellement en lecture (sinon info périmée).
@@ -263,6 +275,7 @@ async function handleAgentMessage(device_id: string, msg: WsMessage) {
       if (msg.state === 'stopped') {
         const prev = mediaStates.get(device_id)
         mediaStates.delete(device_id)
+        notifyMediaListeners(device_id, null)
         pauseShown.delete(device_id)   // l'agent retire lui-même la carte à l'arrêt
         lastProgressSave.delete(device_id)
         lastCatalog.delete(device_id)
@@ -286,7 +299,7 @@ async function handleAgentMessage(device_id: string, msg: WsMessage) {
         }
         const prevState = mediaStates.get(device_id)
         mediaStates.set(device_id, state)
-        void persistProgress(device_id, state)
+        if (!notifyMediaListeners(device_id, state)) void persistProgress(device_id, state)
         void pauseOverlay(device_id, prevState, state)
       }
       break

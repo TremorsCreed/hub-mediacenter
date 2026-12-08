@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import { api, Credential, Device, DeviceConfig } from '../api'
-import { Wifi, WifiOff, Trash2, ChevronDown, ChevronUp, Save, KeyRound, MonitorPlay, Radar, Loader2, CheckCircle2, Download, Upload, Smartphone, X } from 'lucide-react'
+import { Wifi, WifiOff, Trash2, ChevronDown, ChevronUp, Save, MonitorPlay, Radar, Loader2, CheckCircle2, Download, Upload, Smartphone, X } from 'lucide-react'
 import { launchRemote, canRemote } from '../remote'
 import { useModalA11y } from '../useModalA11y'
 import type { DiscoverResult } from '../api'
@@ -15,32 +16,46 @@ function PairModal({ onClose }: { onClose: () => void }) {
   return createPortal(
     <div className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-md flex items-center justify-center p-4" onClick={onClose}>
       <div ref={ref} className="bg-zinc-900 border border-zinc-700 rounded-xl w-full max-w-sm p-6 relative text-center" onClick={e => e.stopPropagation()}>
-        <button onClick={onClose} className="absolute top-3 right-3 text-zinc-500 hover:text-white"><X size={18} /></button>
-        <h3 className="text-sm font-semibold flex items-center justify-center gap-2 mb-1"><Smartphone size={16} className="text-amber-400" /> Appairer un téléphone companion</h3>
-        <p className="text-xs text-zinc-500 mb-4">Scanne ce QR depuis l'app companion pour pointer sur ce Hub.</p>
+        <button onClick={onClose} aria-label="Fermer" className="absolute top-1 right-1 w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-white"><X size={18} /></button>
+        <h3 className="text-sm font-semibold flex items-center justify-center gap-2 mb-1"><Smartphone size={16} className="text-amber-400" /> Relier un téléphone</h3>
+        <p className="text-xs text-zinc-500 mb-4">Scanne ce code depuis l'appli du Hub sur le téléphone pour la relier à ce Hub.</p>
         <div className="inline-block bg-white rounded-lg p-3">
           <QRCodeSVG value={url} size={196} level="M" />
         </div>
         <div className="mt-4">
-          <div className="text-[11px] text-zinc-500 mb-1">Ou saisis l'URL manuellement :</div>
+          <div className="text-[11px] text-zinc-500 mb-1">Ou saisis cette adresse dans l'appli :</div>
           <code className="text-sm text-amber-300 break-all">{url}</code>
         </div>
         <a href={`${url}/api/companion/apk`} download
-          className="mt-5 inline-flex items-center justify-center gap-2 w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-sm font-semibold py-2 transition-colors">
-          <Smartphone size={15} /> Télécharger l'app (.apk)
+          className="mt-5 inline-flex items-center justify-center gap-2 w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-sm font-semibold h-11 transition-colors">
+          <Smartphone size={15} /> Télécharger l'appli (.apk)
         </a>
-        <p className="text-[11px] text-zinc-500 mt-2">Installe l'APK, ouvre l'app une fois pour la pointer sur ce Hub.</p>
+        <p className="text-[11px] text-zinc-500 mt-2">Installe-la, puis ouvre-la une fois pour la relier à ce Hub.</p>
       </div>
     </div>,
     document.body,
   )
 }
 
-const CONTENT_TYPES = ['movie', 'episode', 'live_channel', 'vod', 'music']
-const APP_NAMES: Record<string, string> = { iptv: 'IPTV (Xtream)', plex: 'Plex', kodi: 'Kodi' }
+const CONTENT_TYPES: { key: string; label: string }[] = [
+  { key: 'movie', label: 'Films' },
+  { key: 'episode', label: 'Épisodes' },
+  { key: 'music', label: 'Musique' },
+  { key: 'live_channel', label: 'TV en direct' },
+  { key: 'vod', label: 'Films et séries IPTV' },
+]
+// « plex » est l'identifiant historique de la bibliothèque, servie par Jellyfin.
+const APP_NAMES: Record<string, string> = { iptv: 'IPTV', plex: 'Jellyfin', kodi: 'Kodi' }
+// Ce qu'un appareil sait lancer, en clair (capacités annoncées par son appli).
+const CAP_NAMES: Record<string, string> = { plex: 'Jellyfin', iptv: 'IPTV', app: 'applications', external: 'liens web', launchbox: 'LaunchBox', kodi: 'Kodi' }
+const PLATFORM_NAMES: Record<string, string> = { fire_tv: 'Fire TV', shield: 'Shield', android_tv: 'Android TV', pc_windows: 'PC Windows', android: 'Android', companion: 'Téléphone' }
+const platformName = (p: string) => PLATFORM_NAMES[p] ?? p
 const DEFAULT_CONFIG: DeviceConfig = { xtream_server: '', xtream_user: '', xtream_pass: '', xtream_ext: 'ts', plex_server_id: '', app_mappings: {}, xtream_credential_id: null, tvoverlay_enabled: false, overlay_player_duration: 0, iptv_player: 'auto' }
 
 const STALE_MS = 30 * 24 * 60 * 60 * 1000
+// Champs : 44 px de haut au doigt, plus compacts à la souris.
+const CONTROL = 'bg-zinc-800 border border-zinc-700 rounded px-2 h-11 sm:h-9 text-sm text-white focus:outline-none focus:border-zinc-500'
+const SECTION = 'text-xs text-zinc-400 font-medium uppercase tracking-wide mb-2'
 
 // « il y a 3 min », « il y a 5 j » : plus parlant qu'une date pour juger si un appareil est vivant.
 function ago(ts: number): string {
@@ -52,28 +67,32 @@ function ago(ts: number): string {
   return `il y a ${Math.round(s / (30 * 86400))} mois`
 }
 
-function ConfigPanel({ deviceId, capabilities, credentials }: { deviceId: string; capabilities: { app: string }[]; credentials: Credential[] }) {
+// Réglages d'un appareil. La source IPTV se choisit parmi celles d'Identifiants ; sans
+// choix, le Hub prend la première source active. Les anciens champs saisis à la main
+// (serveur, compte) ne sont plus proposés.
+function ConfigPanel({ deviceId, credentials }: { deviceId: string; credentials: Credential[] }) {
   const [cfg, setCfg] = useState<DeviceConfig>(DEFAULT_CONFIG)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
 
   useEffect(() => {
     api.devices.getConfig(deviceId).then(setCfg).catch(() => {})
   }, [deviceId])
 
-  const set = (k: keyof DeviceConfig, v: string) => setCfg(prev => ({ ...prev, [k]: v }))
   const setMapping = (type: string, app: string) =>
     setCfg(prev => ({ ...prev, app_mappings: { ...prev.app_mappings, [type]: app } }))
 
-  const xtreamCreds = credentials.filter(c => c.type === 'xtream' && c.enabled !== false)
-  const useProfile = cfg.xtream_credential_id !== null
+  const sources = credentials.filter(c => c.type === 'xtream' && c.enabled !== false)
 
   const save = async () => {
-    setSaving(true)
+    setSaving(true); setErr(null)
     try {
       await api.devices.saveConfig(deviceId, cfg)
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
+    } catch (e: any) {
+      setErr(e?.message || 'Enregistrement impossible.')
     } finally {
       setSaving(false)
     }
@@ -82,168 +101,101 @@ function ConfigPanel({ deviceId, capabilities, credentials }: { deviceId: string
   const appOptions = ['', 'plex', 'iptv', 'kodi']
 
   return (
-    <div className="mt-3 pt-3 border-t border-zinc-800 space-y-4">
-
+    <div className="mt-3 pt-3 border-t border-zinc-800 space-y-5">
       <div>
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-xs text-zinc-400 font-medium uppercase tracking-wide">Xtream / IPTV</div>
-          <div className="flex items-center gap-1.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setCfg(p => ({ ...p, xtream_credential_id: xtreamCreds[0]?.id ?? null }))}
-              className={`px-2 py-0.5 rounded transition-colors ${useProfile ? 'bg-amber-500 text-black' : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}`}
-            >Profil</button>
-            <button
-              type="button"
-              onClick={() => setCfg(p => ({ ...p, xtream_credential_id: null }))}
-              className={`px-2 py-0.5 rounded transition-colors ${!useProfile ? 'bg-amber-500 text-black' : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}`}
-            >Manuel</button>
-          </div>
-        </div>
-
-        {useProfile ? (
-          <div className="space-y-2">
-            {xtreamCreds.length === 0 ? (
-              <div className="text-xs text-zinc-500 py-2">
-                Aucune source IPTV active. <a href="/admin/credentials" className="text-amber-400 hover:underline">En créer un</a>.
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <KeyRound size={13} className="text-amber-400" />
-                <select
-                  className="flex-1 bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-white focus:outline-none focus:border-zinc-500"
-                  value={cfg.xtream_credential_id ?? ''}
-                  onChange={e => set('xtream_credential_id' as any, e.target.value ? Number(e.target.value) as any : null as any)}
-                >
-                  {xtreamCreds.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </div>
-            )}
-          </div>
+        <div className={SECTION}>Source IPTV</div>
+        {sources.length === 0 ? (
+          <p className="text-xs text-zinc-500">
+            Aucune source IPTV active. <Link to="/admin/credentials" className="text-amber-400 hover:underline">En ajouter une dans Identifiants</Link>.
+          </p>
         ) : (
-          <div className="grid grid-cols-1 gap-2">
-            <div>
-              <label className="text-xs text-zinc-500 block mb-1">Adresse du serveur</label>
-              <input
-                className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
-                placeholder="http://elon-iptv.com:8080"
-                value={cfg.xtream_server}
-                onChange={e => set('xtream_server', e.target.value)}
-              />
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="text-xs text-zinc-500 block mb-1">Identifiant</label>
-                <input
-                  className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
-                  placeholder="user"
-                  value={cfg.xtream_user}
-                  onChange={e => set('xtream_user', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="text-xs text-zinc-500 block mb-1">Mot de passe</label>
-                <input
-                  className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
-                  type="password"
-                  placeholder="••••••••"
-                  value={cfg.xtream_pass}
-                  onChange={e => set('xtream_pass', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="text-xs text-zinc-500 block mb-1">Extension</label>
-                <input
-                  className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
-                  placeholder="ts"
-                  value={cfg.xtream_ext}
-                  onChange={e => set('xtream_ext', e.target.value)}
-                />
-              </div>
-            </div>
-          </div>
+          <select
+            aria-label="Source IPTV de cet appareil"
+            className={`${CONTROL} w-full sm:w-auto sm:min-w-64`}
+            value={cfg.xtream_credential_id ?? ''}
+            onChange={e => setCfg(p => e.target.value
+              ? { ...p, xtream_credential_id: Number(e.target.value) }
+              // Sans source choisie, d'anciens champs saisis à la main primeraient : on les vide.
+              : { ...p, xtream_credential_id: null, xtream_server: '', xtream_user: '', xtream_pass: '' })}
+          >
+            <option value="">Automatique (première source active)</option>
+            {sources.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
         )}
       </div>
 
       <div>
-          <div className="text-xs text-zinc-400 font-medium mb-2 uppercase tracking-wide">Plex</div>
-        <div className="mb-4">
-          <label className="text-xs text-zinc-500 block mb-1">Identifiant de la machine</label>
-          <input
-            className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-500 font-mono"
-            placeholder="728a8f0043d36a117c9b21d3998a4a6aa2faee74"
-            value={cfg.plex_server_id}
-            onChange={e => set('plex_server_id', e.target.value)}
-          />
+        <div className={SECTION}>Application par type de contenu</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {CONTENT_TYPES.map(t => (
+            <label key={t.key} className="flex items-center gap-2">
+              <span className="text-xs text-zinc-400 w-36 shrink-0">{t.label}</span>
+              <select
+                className={`${CONTROL} flex-1 min-w-0`}
+                value={cfg.app_mappings[t.key] ?? ''}
+                onChange={e => setMapping(t.key, e.target.value)}
+              >
+                {appOptions.map(a => <option key={a} value={a}>{a ? (APP_NAMES[a] ?? a) : 'Automatique'}</option>)}
+              </select>
+            </label>
+          ))}
         </div>
-
-        <div className="text-xs text-zinc-400 font-medium mb-2 uppercase tracking-wide">App par type de contenu</div>
-          <div className="grid grid-cols-2 gap-2">
-            {CONTENT_TYPES.map(type => (
-              <div key={type} className="flex items-center gap-2">
-                <span className="text-xs text-zinc-500 w-24 shrink-0">{type}</span>
-                <select
-                  className="flex-1 bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-zinc-500"
-                  value={cfg.app_mappings[type] ?? ''}
-                  onChange={e => setMapping(type, e.target.value)}
-                >
-                  {appOptions.map(a => <option key={a} value={a}>{a ? (APP_NAMES[a] ?? a) : '— auto —'}</option>)}
-                </select>
-              </div>
-            ))}
-          </div>
-        </div>
+      </div>
 
       <div>
-        <div className="text-xs text-zinc-400 font-medium mb-2 uppercase tracking-wide">Modules</div>
-        <label className="flex items-center gap-2 cursor-pointer select-none mb-2">
-          <input
-            type="checkbox"
-            className="accent-amber-500"
-            checked={cfg.tvoverlay_enabled}
-            onChange={e => setCfg(prev => ({ ...prev, tvoverlay_enabled: e.target.checked }))}
-          />
-          <span className="text-sm text-zinc-200">Notifications en surimpression</span>
-          <span className="text-xs text-zinc-500">— card avec miniature sur l'écran du device pendant la lecture</span>
-        </label>
-        {cfg.tvoverlay_enabled && (
-          <div className="flex items-center gap-2 pl-6 mt-1">
-            <span className="text-xs text-zinc-500 w-44 shrink-0">Auto-hide après (secondes)</span>
-            <input
-              type="number" min={0} max={600}
-              className="w-20 bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-sm text-white focus:outline-none focus:border-zinc-500"
-              value={cfg.overlay_player_duration}
-              onChange={e => setCfg(prev => ({ ...prev, overlay_player_duration: Math.max(0, Math.min(600, parseInt(e.target.value || '0'))) }))}
-            />
-            <span className="text-xs text-zinc-600">0 = reste affiché pendant tout le film</span>
-          </div>
-        )}
-
-        <div className="flex items-center gap-2 mt-3">
-          <span className="text-xs text-zinc-500 w-44 shrink-0">Lecteur IPTV</span>
+        <div className={SECTION}>Lecture</div>
+        <label className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs text-zinc-400 w-36 shrink-0">Lecteur IPTV</span>
           <select
-            className="bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-sm text-white focus:outline-none focus:border-zinc-500"
+            className={`${CONTROL} flex-1 min-w-0 sm:flex-none`}
             value={cfg.iptv_player ?? 'auto'}
             onChange={e => setCfg(prev => ({ ...prev, iptv_player: e.target.value as DeviceConfig['iptv_player'] }))}
           >
-            <option value="auto">Auto (live: MX Player · VOD: Just Player)</option>
+            <option value="auto">Automatique (conseillé)</option>
             <option value="justplayer">Just Player</option>
             <option value="mxplayer">MX Player</option>
             <option value="vlc">VLC</option>
             <option value="tivimate">TiviMate</option>
           </select>
-          <span className="text-xs text-zinc-600">« Auto » recommandé</span>
-        </div>
+        </label>
+        <p className="text-[11px] text-zinc-600 mt-1">Automatique : MX Player pour le direct, Just Player pour les films et séries.</p>
+
+        <label className="flex items-center gap-2 cursor-pointer select-none min-h-11 mt-2">
+          <input
+            type="checkbox"
+            className="accent-amber-500 w-4 h-4"
+            checked={cfg.tvoverlay_enabled}
+            onChange={e => setCfg(prev => ({ ...prev, tvoverlay_enabled: e.target.checked }))}
+          />
+          <span className="text-sm text-zinc-200">Bandeau du Hub à l'écran</span>
+        </label>
+        <p className="text-[11px] text-zinc-600">Affiche le titre et l'affiche sur le téléviseur au lancement d'une lecture.</p>
+        {cfg.tvoverlay_enabled && (
+          <label className="flex items-center gap-2 flex-wrap mt-2">
+            <span className="text-xs text-zinc-400 w-36 shrink-0">Masquer après</span>
+            <input
+              type="number" min={0} max={600} inputMode="numeric"
+              className={`${CONTROL} w-20`}
+              value={cfg.overlay_player_duration}
+              onChange={e => setCfg(prev => ({ ...prev, overlay_player_duration: Math.max(0, Math.min(600, parseInt(e.target.value || '0'))) }))}
+            />
+            <span className="text-xs text-zinc-500">secondes (0 = reste affiché)</span>
+          </label>
+        )}
       </div>
 
-      <button
-        onClick={save}
-        disabled={saving}
-        className="flex items-center gap-1.5 bg-indigo-700 hover:bg-indigo-600 disabled:opacity-50 text-white text-xs px-3 py-1.5 rounded transition-colors"
-      >
-        <Save size={12} />
-        {saved ? 'Saved ✓' : saving ? 'Saving…' : 'Save & push to device'}
-      </button>
+      <div className="flex items-center gap-3 flex-wrap">
+        <button
+          onClick={save}
+          disabled={saving}
+          className="h-11 flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black text-sm font-medium px-4 rounded transition-colors"
+        >
+          {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+          {saved ? 'Envoyé' : saving ? 'Envoi…' : 'Enregistrer et envoyer à l\'appareil'}
+        </button>
+        {err && <span role="alert" className="text-xs text-red-400">{err}</span>}
+        <span className="text-[11px] text-zinc-600 font-mono ml-auto" title="Identifiant interne de l'appareil">{deviceId}</span>
+      </div>
     </div>
   )
 }
@@ -278,33 +230,33 @@ export default function Devices() {
     if (!label) return
     setPlayerBusy(true)
     try { await api.discover.uploadPlayer(file, label); await refreshPlayers() }
-    catch (e: any) { alert(e.message || 'Échec de l\'upload') }
+    catch (e: any) { alert(e.message || 'Envoi impossible') }
     finally { setPlayerBusy(false) }
   }
   const removePlayer = async (id: string) => {
-    if (!confirm('Retirer ce lecteur du magasin ?')) return
+    if (!confirm('Retirer ce lecteur de la liste ?')) return
     try { await api.discover.removePlayer(id); await refreshPlayers() } catch (e: any) { alert(e.message) }
   }
 
   // Extrait une app déjà installée (ex. MX Player) depuis un appareil → magasin
   const pullApp = async (ip: string) => {
-    const pkg = prompt('Package de l\'app à extraire depuis cet appareil :', 'com.mxtech.videoplayer.ad')
+    const pkg = prompt('Nom de paquet de l\'appli à copier depuis cet appareil :', 'com.mxtech.videoplayer.ad')
     if (!pkg) return
-    const label = prompt('Nom dans le magasin :', 'MX Player')
+    const label = prompt('Nom à lui donner dans la liste :', 'MX Player')
     if (!label) return
     setDeploying(ip); setDeployMsg(null)
     try {
       const r = await api.discover.pullPlayer(ip, pkg.trim(), label)
       if (r.status === 'authorize') setDeployMsg({ ip, ok: false, text: r.message || '' })
-      else { await refreshPlayers(); setDeployMsg({ ip, ok: true, text: `« ${label} » extrait (${r.files} fichier(s)) et ajouté au magasin.` }) }
-    } catch (e: any) { setDeployMsg({ ip, ok: false, text: e.message || 'Échec de l\'extraction' }) }
+      else { await refreshPlayers(); setDeployMsg({ ip, ok: true, text: `« ${label} » copié (${r.files} fichier(s)) et ajouté à la liste.` }) }
+    } catch (e: any) { setDeployMsg({ ip, ok: false, text: e.message || 'Copie impossible' }) }
     finally { setDeploying(null) }
   }
 
   const runScan = async () => {
     setScanning(true)
     try { setScan(await api.discover.scan()) }
-    catch (e: any) { alert(e.message || 'Échec du scan') }
+    catch (e: any) { alert(e.message || 'Recherche impossible') }
     finally { setScanning(false) }
   }
 
@@ -312,7 +264,7 @@ export default function Devices() {
     if (!file) return
     setUploading(true)
     try { await api.discover.uploadApk(file); await refreshApk() }
-    catch (e: any) { alert(e.message || 'Échec de l\'upload') }
+    catch (e: any) { alert(e.message || 'Envoi impossible') }
     finally { setUploading(false) }
   }
 
@@ -323,7 +275,7 @@ export default function Devices() {
       setDeployMsg({ ip, ok: r.status === 'ok', text: r.message })
       if (r.status === 'ok') { setTimeout(load, 3000); setTimeout(runScan, 4000) }
     } catch (e: any) {
-      setDeployMsg({ ip, ok: false, text: e.message || 'Échec du déploiement' })
+      setDeployMsg({ ip, ok: false, text: e.message || 'Installation impossible' })
     } finally { setDeploying(null) }
   }
 
@@ -366,31 +318,31 @@ export default function Devices() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <h1 className="text-2xl font-bold tracking-tight">Appareils</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={() => setPairOpen(true)}
-            className="flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded px-3 py-1.5 transition-colors"
-            title="Afficher un QR pour appairer un téléphone companion"
+            className="h-11 flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded px-3 transition-colors"
+            title="Affiche un code à scanner pour relier un téléphone au Hub"
           >
-            <Smartphone size={14} /> Appairer un téléphone
+            <Smartphone size={14} /> Relier un téléphone
           </button>
           <button
             onClick={runScan}
             disabled={scanning}
-            className="flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 rounded px-3 py-1.5 transition-colors"
-            title="Cherche les lecteurs Android avec ADB activé (port 5555) sur le réseau"
+            className="h-11 flex items-center gap-1.5 text-sm bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 rounded px-3 transition-colors"
+            title="Cherche sur le réseau les téléviseurs et boîtiers Android dont le débogage réseau (ADB) est activé"
           >
             {scanning ? <Loader2 size={14} className="animate-spin" /> : <Radar size={14} />}
-            {scanning ? 'Scan en cours…' : 'Scanner le réseau'}
+            {scanning ? 'Recherche…' : 'Chercher des appareils Android'}
           </button>
         </div>
       </div>
 
       {pairOpen && <PairModal onClose={() => setPairOpen(false)} />}
       <p className="text-sm text-zinc-500">
-        Les agents se connectent au Hub au démarrage. La configuration IPTV leur est envoyée automatiquement à la connexion.
+        Un appareil apparaît ici dès que l'appli du Hub y est installée et lancée. Pour en ajouter un, cherche-le sur le réseau (téléviseurs et boîtiers Android) ou relie un téléphone. Ses réglages lui sont envoyés à chaque connexion.
       </p>
 
       {/* Résultats du scan réseau ADB */}
@@ -398,7 +350,7 @@ export default function Devices() {
         <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="text-xs text-zinc-500">
-              Sous-réseau {scan.subnet}.0/24 · {scan.devices.length} lecteur(s) ADB trouvé(s) sur {scan.scanned} adresses
+              Sous-réseau {scan.subnet}.0/24 · {scan.devices.length} appareil(s) Android trouvé(s) sur {scan.scanned} adresses
             </div>
             {/* État de l'APK agent (requis pour déployer) */}
             <label className="flex items-center gap-1.5 text-xs cursor-pointer text-zinc-400 hover:text-zinc-200">
@@ -407,7 +359,7 @@ export default function Devices() {
                 : apkPresent
                   ? <CheckCircle2 size={12} className="text-emerald-500" />
                   : <Download size={12} className="text-amber-400" />}
-              {uploading ? 'Envoi…' : apkPresent ? 'APK agent prêt — remplacer' : 'Uploader l\'APK de l\'agent'}
+              {uploading ? 'Envoi…' : apkPresent ? 'Appli du Hub prête (cliquer pour la remplacer)' : 'Envoyer l\'APK de l\'appli du Hub'}
               <input type="file" accept=".apk" className="hidden"
                 onChange={e => uploadApk(e.target.files?.[0])} disabled={uploading} />
             </label>
@@ -416,20 +368,20 @@ export default function Devices() {
           {/* Magasin de lecteurs à sideloader (Fire TV sans Play Store…) */}
           <div className="bg-zinc-950/40 border border-zinc-800/70 rounded p-2.5 space-y-1.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[11px] uppercase tracking-wider text-zinc-500">Lecteurs poussés au déploiement</span>
+              <span className="text-[11px] uppercase tracking-wider text-zinc-500">Lecteurs vidéo installés avec l'appli</span>
               <div className="flex items-center gap-2">
                 <button onClick={fetchJP} disabled={playerBusy}
                   className="flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300 disabled:opacity-50">
                   {playerBusy ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />} Récupérer Just Player
                 </button>
                 <label className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer">
-                  <Download size={11} /> Uploader un lecteur
+                  <Upload size={11} /> Envoyer un lecteur
                   <input type="file" accept=".apk" className="hidden" disabled={playerBusy} onChange={e => uploadPlayer(e.target.files?.[0])} />
                 </label>
               </div>
             </div>
             {players.length === 0
-              ? <div className="text-[11px] text-zinc-600">Aucun lecteur. Récupère Just Player (open source) et/ou uploade MX Player, VLC…</div>
+              ? <div className="text-[11px] text-zinc-600">Aucun lecteur. Récupère Just Player (libre), ou envoie l'APK de MX Player, de VLC…</div>
               : <div className="flex flex-wrap gap-1.5">
                   {players.map(p => (
                     <span key={p.id} className="flex items-center gap-1.5 bg-zinc-800 rounded px-2 py-0.5 text-[11px] text-zinc-300">
@@ -442,7 +394,7 @@ export default function Devices() {
 
           {scan.devices.length === 0 && (
             <div className="text-sm text-zinc-600 py-2">
-              Aucun appareil avec ADB (port 5555) détecté. Active le « débogage réseau / ADB sur TCP » sur tes Android TV.
+              Aucun appareil trouvé. Active le « débogage réseau » (ADB) dans les options pour développeurs de tes téléviseurs et boîtiers Android.
             </div>
           )}
           {scan.devices.map(d => (
@@ -451,22 +403,22 @@ export default function Devices() {
                 <Radar size={14} className="text-zinc-500 shrink-0" />
                 <div className="flex-1 min-w-0">
                   <div className="text-sm text-zinc-200">{d.ip}<span className="text-zinc-600">:{d.adb_port}</span></div>
-                  {d.agent && <div className="text-[11px] text-emerald-500 flex items-center gap-1"><CheckCircle2 size={11} /> Agent installé : {d.agent.name}</div>}
+                  {d.agent && <div className="text-[11px] text-emerald-500 flex items-center gap-1"><CheckCircle2 size={11} /> Appli du Hub installée : {d.agent.name}</div>}
                 </div>
                 {d.agent
                   ? <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         onClick={() => pullApp(d.ip)}
                         disabled={deploying === d.ip}
-                        title="Extraire une app installée (ex. MX Player) vers le magasin"
+                        title="Copie une appli déjà installée sur cet appareil (MX Player par exemple) pour pouvoir l'installer sur les autres"
                         className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 border border-zinc-700 hover:border-zinc-500 disabled:opacity-40 rounded px-2 py-1 transition-colors"
                       >
-                        <Upload size={12} /> Extraire une app
+                        <Upload size={12} /> Copier une appli
                       </button>
                       <button
                         onClick={() => installPlayers(d.ip)}
                         disabled={deploying === d.ip || players.length === 0}
-                        title={players.length ? 'Pousser les lecteurs du magasin sur cet appareil' : 'Magasin de lecteurs vide'}
+                        title={players.length ? 'Installe les lecteurs vidéo de la liste sur cet appareil' : 'Aucun lecteur dans la liste'}
                         className="flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 border border-sky-900/50 hover:border-sky-700 disabled:opacity-40 disabled:cursor-not-allowed rounded px-2 py-1 transition-colors"
                       >
                         {deploying === d.ip ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
@@ -476,11 +428,11 @@ export default function Devices() {
                   : <button
                       onClick={() => deploy(d.ip)}
                       disabled={deploying === d.ip || !apkPresent}
-                      title={apkPresent ? 'Installer et lancer l\'agent Hub (+ lecteurs)' : 'Uploade d\'abord l\'APK de l\'agent'}
+                      title={apkPresent ? 'Installe et lance l\'appli du Hub, avec les lecteurs' : 'Envoie d\'abord l\'APK de l\'appli du Hub'}
                       className="flex items-center gap-1.5 text-xs text-amber-400 hover:text-amber-300 border border-amber-900/50 hover:border-amber-700 disabled:opacity-40 disabled:cursor-not-allowed rounded px-2 py-1 shrink-0 transition-colors"
                     >
                       {deploying === d.ip ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
-                      {deploying === d.ip ? 'Déploiement…' : 'Déployer l\'agent'}
+                      {deploying === d.ip ? 'Installation…' : 'Installer l\'appli du Hub'}
                     </button>}
               </div>
               {deployMsg?.ip === d.ip && (
@@ -500,50 +452,52 @@ export default function Devices() {
       {staleCount > 0 && (
         <div className="flex items-center justify-between gap-3 flex-wrap bg-zinc-900/60 border border-zinc-800 rounded-lg px-4 py-2.5">
           <span className="text-sm text-zinc-400">{staleCount} appareil{staleCount > 1 ? 's' : ''} inactif{staleCount > 1 ? 's' : ''} : hors ligne depuis plus de 30 jours.</span>
-          <button onClick={removeStale} className="text-sm text-zinc-200 bg-zinc-800 hover:bg-zinc-700 rounded px-3 py-1.5 transition-colors">
+          <button onClick={removeStale} className="h-11 text-sm text-zinc-200 bg-zinc-800 hover:bg-zinc-700 rounded px-3 transition-colors">
             Retirer les inactifs
           </button>
         </div>
       )}
 
       <div className="space-y-3">
-        {[...devices].sort((a, b) => Number(isStale(a)) - Number(isStale(b))).map(d => (
-          <div key={d.id} className={`bg-zinc-900 border border-zinc-800 rounded-lg p-4 ${isStale(d) ? 'opacity-60' : ''}`}>
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-2">
+        {[...devices].sort((a, b) => Number(isStale(a)) - Number(isStale(b)) || Number(b.ws_connected) - Number(a.ws_connected)).map(d => {
+          const caps = [...new Set(d.capabilities.map(c => CAP_NAMES[c.app] ?? c.app))]
+          return (
+          <div key={d.id} className={`bg-zinc-900 border border-zinc-800 rounded-lg p-4 ${isStale(d) ? 'opacity-50' : d.ws_connected ? '' : 'opacity-70'}`}>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-3 min-w-0">
                 {d.ws_connected
-                  ? <Wifi size={14} className="text-green-400 mt-0.5 shrink-0" />
-                  : <WifiOff size={14} className="text-zinc-600 mt-0.5 shrink-0" />
+                  ? <Wifi size={16} className="text-green-400 shrink-0" aria-hidden />
+                  : <WifiOff size={16} className="text-zinc-600 shrink-0" aria-hidden />
                 }
-                <div>
-                  <div className="font-medium text-sm">{d.name}</div>
+                <div className="min-w-0">
+                  <div className="font-medium text-sm truncate">{d.name}</div>
                   <div className="text-xs text-zinc-500 mt-0.5">
-                    {d.id} · {d.platform} {d.ip ? `· ${d.ip}` : ''}
-                  </div>
-                  <div className="text-xs text-zinc-600 mt-0.5">
-                    {d.ws_connected ? 'Connecté' : <span title={new Date(d.last_seen).toLocaleString('fr-CH')}>Vu {ago(d.last_seen)}</span>}
+                    {platformName(d.platform)}{d.ip ? ` · ${d.ip}` : ''} ·{' '}
+                    {d.ws_connected
+                      ? <span className="text-green-400">Connecté</span>
+                      : <span title={new Date(d.last_seen).toLocaleString('fr-CH')}>Hors ligne, vu {ago(d.last_seen)}</span>}
                     {isStale(d) && <span className="ml-2 text-[10px] uppercase tracking-wide text-zinc-400 border border-zinc-700 rounded px-1.5 py-0.5">Inactif</span>}
                   </div>
+                  {caps.length > 0 && <div className="text-xs text-zinc-600 mt-0.5">Sait lancer : {caps.join(', ')}</div>}
                 </div>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 ml-auto">
                 {canRemote(d) && (
                   <button
                     onClick={() => launchRemote(d.ip)}
-                    className="flex items-center gap-1.5 text-xs text-amber-400 hover:text-amber-300 border border-amber-900/50 hover:border-amber-700 rounded px-2 py-1 transition-colors mr-1"
-                    title={`Ouvrir le miroir/contrôle de ${d.name} (scrcpy)`}
+                    className="h-11 flex items-center gap-1.5 text-xs text-amber-400 hover:text-amber-300 border border-amber-900/50 hover:border-amber-700 rounded px-3 transition-colors mr-1"
+                    title={`Voir et piloter l'écran de ${d.name} depuis ce PC (scrcpy)`}
                   >
-                    <MonitorPlay size={13} /> Écran
+                    <MonitorPlay size={14} /> Voir l'écran
                   </button>
                 )}
                 <button
                   onClick={() => toggle(d.id)}
-                  className="w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-zinc-200 transition-colors"
-                  title={expanded.has(d.id) ? 'Replier la configuration' : 'Configurer'}
-                  aria-label={`${expanded.has(d.id) ? 'Replier la configuration de' : 'Configurer'} ${d.name}`}
+                  className="h-11 px-2 flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
+                  aria-label={`${expanded.has(d.id) ? 'Replier les réglages de' : 'Régler'} ${d.name}`}
                   aria-expanded={expanded.has(d.id)}
                 >
-                  {expanded.has(d.id) ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  Réglages {expanded.has(d.id) ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                 </button>
                 <button
                   onClick={() => remove(d.id, d.name)}
@@ -556,25 +510,12 @@ export default function Devices() {
               </div>
             </div>
 
-            {d.capabilities.length > 0 && !expanded.has(d.id) && (
-              <div className="mt-3 pt-3 border-t border-zinc-800">
-                <div className="text-xs text-zinc-500 mb-2">Ce que l'appareil sait lancer</div>
-                <div className="flex flex-wrap gap-2">
-                  {d.capabilities.map((c, i) => (
-                    <div key={i} className="bg-zinc-800 rounded px-2 py-1 text-xs">
-                      <span className="text-zinc-200 font-medium">{c.app}</span>
-                      <span className="text-zinc-500 ml-1">{c.can_receive.join(', ')}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {expanded.has(d.id) && (
-              <ConfigPanel deviceId={d.id} capabilities={d.capabilities} credentials={credentials} />
+              <ConfigPanel deviceId={d.id} credentials={credentials} />
             )}
           </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )

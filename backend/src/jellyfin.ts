@@ -65,7 +65,7 @@ export async function jfUsers(): Promise<JfUser[]> {
   return users
 }
 
-const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()
+const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
 
 // Compte Jellyfin du profil Hub actif : même nom (sans casse ni accents), sinon le
 // compte administrateur (profil « Admin » du Hub, ou appel sans profil).

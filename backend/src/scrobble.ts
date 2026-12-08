@@ -1,10 +1,15 @@
 import { db } from './db'
 import { traktFetch } from './routes/traktAuth'
+import { jf, jellyfinConfigured, type JfSession } from './jellyfin'
 
-// ── Scrobbling Trakt (Plex v1) ───────────────────────────────────────────────
-// On interroge périodiquement les sessions Plex (/status/sessions, source de vérité)
-// et on pousse start/pause/stop vers Trakt pour le profil qui regarde. 100% backend,
-// aucun changement agent. Gaté : no-op si le profil n'a pas lié de compte Trakt.
+// ── Scrobbling Trakt ─────────────────────────────────────────────────────────
+// On interroge périodiquement les sessions du serveur (source de vérité) et on pousse
+// start/pause/stop vers Trakt pour le profil qui regarde. 100% backend, aucun
+// changement agent. Gaté : no-op si le profil n'a pas lié de compte Trakt (un compte
+// Trakt par profil du Hub, table trakt_accounts).
+// - Jellyfin (depuis 2026-12) : le profil = celui qui porte le même nom que le compte
+//   Jellyfin connecté sur la session (David, Jess...), quel que soit l'appareil.
+// - Plex (gardé tant que le serveur Plex vit) : profil = dernier lanceur sur l'appareil.
 // IPTV non couvert ici (pas d'ID fiable) — à ajouter plus tard via recherche par titre.
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
@@ -134,7 +139,112 @@ async function poll(): Promise<void> {
   }
 }
 
+// ── Jellyfin ──────────────────────────────────────────────────────────────────
+
+interface JfScrobble { itemId: string; action: 'start' | 'pause'; progress: number; userId: number; body: any }
+const jfActive = new Map<string, JfScrobble>() // clé = id de session Jellyfin
+
+const nameKey = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
+
+// Profil Hub du compte Jellyfin (même nom, sans casse ni accents).
+async function hubUserForJfName(name: string | undefined): Promise<number | null> {
+  if (!name) return null
+  const { rows } = await db.execute('SELECT id, name FROM users')
+  const hit = (rows as any[]).find(r => nameKey(String(r.name)) === nameKey(name))
+  return hit ? Number(hit.id) : null
+}
+
+function jfIds(p: any): Record<string, any> {
+  const out: Record<string, any> = {}
+  if (p?.Imdb) out.imdb = String(p.Imdb)
+  if (p?.Tmdb && /^\d+$/.test(String(p.Tmdb))) out.tmdb = Number(p.Tmdb)
+  if (p?.Tvdb && /^\d+$/.test(String(p.Tvdb))) out.tvdb = Number(p.Tvdb)
+  return out
+}
+
+// Corps Trakt depuis l'élément Jellyfin. Épisode : ids propres de l'épisode, sinon
+// série (par ses ids, le titre Jellyfin étant souvent en français) + saison + numéro.
+async function jfTraktBody(sess: JfSession, itemId: string): Promise<any | null> {
+  const uid = sess.UserId
+  if (!uid) return null
+  const it = await jf<any>(`/Users/${uid}/Items/${itemId}?Fields=ProviderIds`)
+  if (!it) return null
+  if (it.Type === 'Episode') {
+    const epIds = jfIds(it.ProviderIds)
+    if (Object.keys(epIds).length) return { episode: { ids: epIds } }
+    let showIds: Record<string, any> = {}
+    if (it.SeriesId) {
+      const show = await jf<any>(`/Users/${uid}/Items/${it.SeriesId}?Fields=ProviderIds`).catch(() => null)
+      showIds = jfIds(show?.ProviderIds)
+    }
+    if (it.ParentIndexNumber == null || it.IndexNumber == null) return null
+    return {
+      show: Object.keys(showIds).length ? { ids: showIds } : { title: it.SeriesName },
+      episode: { season: it.ParentIndexNumber, number: it.IndexNumber },
+    }
+  }
+  if (it.Type === 'Movie') {
+    const ids = jfIds(it.ProviderIds)
+    return (ids.imdb || ids.tmdb) ? { movie: { ids } } : { movie: { title: it.OriginalTitle || it.Name, year: it.ProductionYear } }
+  }
+  return null // TV en direct, musique, bandes-annonces : rien à scrobbler
+}
+
+async function jfScrobble(action: 'start' | 'pause' | 'stop', st: JfScrobble): Promise<void> {
+  try {
+    const r = await traktFetch(st.userId, `/scrobble/${action}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...st.body, progress: st.progress }),
+    })
+    console.log(`[trakt] scrobble jellyfin ${action} item=${st.itemId} ${st.progress}% user=${st.userId} -> ${r.status}`)
+  } catch (e: any) {
+    console.error('[trakt] scrobble jellyfin error:', e.message)
+  }
+}
+
+async function pollJellyfin(): Promise<void> {
+  if (!jellyfinConfigured()) return
+  let sessions: JfSession[] = []
+  try { sessions = await jf<JfSession[]>('/Sessions?activeWithinSeconds=300', { timeoutMs: 5000 }) ?? [] } catch { return }
+
+  const seen = new Set<string>()
+  for (const s of sessions) {
+    const item = s.NowPlayingItem
+    if (!item?.Id || !item.RunTimeTicks) continue
+    if (item.Type !== 'Movie' && item.Type !== 'Episode') continue
+    const userId = await hubUserForJfName(s.UserName)
+    if (userId == null || !(await hasTrakt(userId))) continue
+    seen.add(s.Id)
+
+    const pos = Number(s.PlayState?.PositionTicks || 0)
+    const progress = Math.min(100, Math.round((pos / Number(item.RunTimeTicks)) * 100))
+    const wantAction: 'start' | 'pause' = s.PlayState?.IsPaused ? 'pause' : 'start'
+
+    const prev = jfActive.get(s.Id)
+    if (prev && prev.itemId !== item.Id) { await jfScrobble('stop', prev); jfActive.delete(s.Id) }
+
+    const cur = jfActive.get(s.Id)
+    if (!cur || cur.action !== wantAction) {
+      const body = cur?.body ?? await jfTraktBody(s, item.Id).catch(() => null)
+      if (!body) continue
+      const st: JfScrobble = { itemId: item.Id, action: wantAction, progress, userId, body }
+      await jfScrobble(wantAction, st)
+      jfActive.set(s.Id, st)
+    } else {
+      cur.progress = progress
+    }
+  }
+
+  // Lecture terminée ou session partie → stop (≥ 80 % = vu côté Trakt).
+  for (const [sid, st] of [...jfActive]) {
+    if (!seen.has(sid)) { await jfScrobble('stop', st); jfActive.delete(sid) }
+  }
+}
+
 export function startScrobbler(): void {
-  setInterval(() => { poll().catch(() => {}) }, 30_000)
-  console.log('[trakt] scrobbler démarré (sessions Plex, 30s)')
+  setInterval(() => {
+    poll().catch(() => {})
+    pollJellyfin().catch(() => {})
+  }, 30_000)
+  console.log('[trakt] scrobbler démarré (sessions Jellyfin et Plex, 30s)')
 }

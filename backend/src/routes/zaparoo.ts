@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db'
 import { sendPlayCommand, isConnected, getConnectedIds } from '../ws'
+import { ensureAwake } from '../wake'
 import { AppId, CatalogEntry, WsPlayCommand } from '../types'
 
 const router = Router()
@@ -58,6 +59,7 @@ router.post('/scan', async (req, res) => {
     plex_id: entry.plex_id ?? undefined, tivimate_channel: entry.tivimate_id ?? undefined, requester: 'zaparoo'
   }
 
+  await ensureAwake(target_id)
   sendPlayCommand(target_id, cmd)
 
   await db.execute({

@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { db } from '../db'
 import { isValidAdminToken } from '../auth'
 import { isConnected, sendPlayCommand } from '../ws'
+import { ensureAwake } from '../wake'
 import { WsPlayCommand } from '../types'
 import {
   RommError, ROMM_URL, rommGet, rommFetchAsset, accountInfo, unlinkAccount, startPairing, getPairing, cancelPairingsOf, getAccount,
@@ -299,6 +300,7 @@ router.post('/play', async (req, res) => {
     name: rom.name, platform: rom.platform_name, cover_path: rom.cover_small ?? rom.cover_large ?? '',
   }, acc.romm_username)
 
+  await ensureAwake(device_id)
   if (!sendPlayCommand(device_id, cmd)) {
     failRequest(reqId, 'Envoi à l\'appareil impossible')
     return res.status(503).json({ error: 'send_failed', message: 'Envoi de la commande à l\'appareil impossible' })

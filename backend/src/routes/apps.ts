@@ -3,7 +3,8 @@
 // comme le fait l'accueil Android TV. Sans auth : les <img> ne portent pas d'en-tête.
 import { Router } from 'express'
 import { db } from '../db'
-import { sendPlayCommand } from '../ws'
+import { sendPlayCommand, isConnected } from '../ws'
+import { ensureAwake } from '../wake'
 
 const router = Router()
 
@@ -41,6 +42,9 @@ router.get('/', async (req, res) => {
 router.post('/:pkg/launch', async (req, res) => {
   const deviceId = String(req.body?.device_id ?? '')
   if (!deviceId) return res.status(400).json({ error: 'device_id requis' })
+  if (!isConnected(deviceId)) return res.status(503).json({ error: 'device non connecté' })
+  // Économiseur d'écran ou veille : l'app s'ouvrirait derrière. On réveille d'abord.
+  await ensureAwake(deviceId)
   const pkg = req.params.pkg
   const { rows } = await db.execute({ sql: 'SELECT label FROM app_meta WHERE package = ?', args: [pkg] })
   const label = String((rows[0] as any)?.label ?? pkg)

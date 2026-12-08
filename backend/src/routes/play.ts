@@ -11,6 +11,7 @@ import { resolveStream, reresolveStream, findCredForVodStream, type WorkIdentity
 import { withProviderLock } from '../providerLock'
 import { isAllowedIptvServer } from '../providerLock'
 import { adb } from './discover'
+import { ensureAwake } from '../wake'
 import {
   JF_PACKAGE, isJellyfinId, jellyfinConfigured, mapLegacyPlexId, jfSessionForIp, jfPlayOnSession,
   jfItem, jfUserIdForHubUser, ticksToMs, type JfSession,
@@ -665,6 +666,8 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
 
   if (!target_device_id) return { status: 503, body: { error: 'no device available for this media type' } }
   if (!isConnected(target_device_id)) return { status: 503, body: { error: 'device not connected', device_id: target_device_id } }
+  // Économiseur d'écran ou veille : le lancement resterait derrière. On réveille d'abord.
+  await ensureAwake(target_device_id)
 
   // File d'attente autoplay : ce play (épisode courant) définit la suite. Un play sans
   // up_next efface toute file/compte à rebours en cours pour ce device.

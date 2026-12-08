@@ -37,8 +37,8 @@ const count = async (sql: string): Promise<number> => {
 }
 
 async function jellyfinService(): Promise<Service> {
-  const base = { key: 'jellyfin', label: 'Jellyfin (bibliothèque)' }
-  if (!jellyfinConfigured()) return { ...base, state: 'off', detail: 'Clé JELLYFIN_API_KEY absente de la stack' }
+  const base = { key: 'jellyfin', label: 'Jellyfin (bibliothèque)', link: '/admin/credentials' }
+  if (!jellyfinConfigured()) return { ...base, state: 'off', detail: 'Aucune clé : à saisir dans Identifiants' }
   const info = await cached('jellyfin', () => jf<any>('/System/Info', { timeoutMs: 4000 }).catch(() => null))
   return info
     ? { ...base, state: 'ok', detail: `${jellyfinUrl()} · version ${info.Version ?? '?'}` }

@@ -37,6 +37,7 @@ import frontstationRouter from './routes/frontstation'
 import recoRouter from './routes/reco'
 import adminRouter from './routes/admin'
 import { startJellyfinNow } from './jellyfinNow'
+import { loadJellyfinConfig } from './jellyfin'
 import { attachUser, requireAdmin, restoreAdminSessions } from './auth'
 import { preloadAll as preloadIptvVod, hydrate as hydrateIptvCache, loadRefreshSetting as loadIptvRefreshSetting } from './iptvVodCache'
 import { backfillWorks } from './migrations/backfillWorks'
@@ -96,6 +97,7 @@ app.get('/api/version', (_req, res) => res.json(BUILD))
 
 async function start() {
   await initDb()
+  await loadJellyfinConfig()
   // Recharge les sessions admin encore valides (elles survivent ainsi au redéploiement).
   await db.execute({ sql: 'DELETE FROM admin_sessions WHERE expires_at < ?', args: [Date.now()] }).catch(() => {})
   await db.execute('SELECT token_hash, expires_at FROM admin_sessions')

@@ -17,11 +17,64 @@ import { db } from './db'
 
 export const JF_PACKAGE = 'org.jellyfin.androidtv'
 
-const JF_URL = (process.env.JELLYFIN_URL || 'http://192.168.1.15:8096').replace(/\/+$/, '')
-const JF_KEY = process.env.JELLYFIN_API_KEY || ''
+// Adresse et clé : d'abord celles saisies dans Admin > Identifiants (table
+// jellyfin_config), sinon les variables de la stack (JELLYFIN_URL, JELLYFIN_API_KEY).
+const ENV_URL = (process.env.JELLYFIN_URL || 'http://192.168.1.15:8096').replace(/\/+$/, '')
+const ENV_KEY = process.env.JELLYFIN_API_KEY || ''
+let JF_URL = ENV_URL
+let JF_KEY = ENV_KEY
+let jfSource: 'db' | 'env' | 'none' = ENV_KEY ? 'env' : 'none'
 
 export function jellyfinConfigured(): boolean { return !!JF_KEY }
 export function jellyfinUrl(): string { return JF_URL }
+
+export const cleanJellyfinUrl = (u: string) => u.trim().replace(/\/+$/, '')
+
+// (Re)charge la configuration active. Appelée au démarrage et après chaque changement.
+export async function loadJellyfinConfig(): Promise<void> {
+  let row: any = null
+  try {
+    const { rows } = await db.execute('SELECT url, api_key FROM jellyfin_config WHERE id = 1')
+    row = rows[0]
+  } catch {}
+  const dbKey = String(row?.api_key || '')
+  const dbUrl = cleanJellyfinUrl(String(row?.url || ''))
+  if (dbKey) { JF_KEY = dbKey; JF_URL = dbUrl || ENV_URL; jfSource = 'db' }
+  else { JF_KEY = ENV_KEY; JF_URL = ENV_URL; jfSource = ENV_KEY ? 'env' : 'none' }
+  usersCache = null
+}
+
+// État affiché dans l'admin. La clé n'est jamais renvoyée, seulement ses 4 derniers caractères.
+export function jellyfinConfigInfo() {
+  return {
+    url: JF_URL,
+    has_key: !!JF_KEY,
+    key_hint: JF_KEY ? JF_KEY.slice(-4) : '',
+    source: jfSource,
+    env_available: !!ENV_KEY,
+  }
+}
+
+// Essaie une adresse et une clé sans rien enregistrer (valeurs vides = celles en service).
+export async function testJellyfin(url?: string, key?: string): Promise<{ ok: boolean; message: string; version?: string; server_name?: string }> {
+  const u = cleanJellyfinUrl(url || '') || JF_URL
+  const k = (key || '').trim() || JF_KEY
+  if (!/^https?:\/\//i.test(u)) return { ok: false, message: 'Adresse invalide : elle doit commencer par http:// ou https://' }
+  if (!k) return { ok: false, message: 'Aucune clé à tester' }
+  try {
+    const r = await fetch(`${u}/System/Info`, {
+      headers: { Authorization: `MediaBrowser Token="${k}"`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(6000) as any,
+    })
+    if (r.status === 401 || r.status === 403) return { ok: false, message: 'Clé refusée par Jellyfin' }
+    if (!r.ok) return { ok: false, message: `Jellyfin répond ${r.status}` }
+    const info = await r.json() as any
+    if (!info?.Version) return { ok: false, message: 'Ce serveur ne ressemble pas à un Jellyfin' }
+    return { ok: true, message: `${info.ServerName || 'Jellyfin'}, version ${info.Version}`, version: info.Version, server_name: info.ServerName }
+  } catch {
+    return { ok: false, message: `${u} ne répond pas` }
+  }
+}
 
 export function isJellyfinId(id: unknown): id is string {
   return typeof id === 'string' && /^[0-9a-f]{32}$/i.test(id)
@@ -35,7 +88,7 @@ export class JellyfinError extends Error {
 
 // Appel JSON à l'API Jellyfin. 204 → null.
 export async function jf<T = any>(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
-  if (!JF_KEY) throw new JellyfinError(503, 'JELLYFIN_API_KEY absente')
+  if (!JF_KEY) throw new JellyfinError(503, 'clé Jellyfin absente')
   const { timeoutMs = 10000, ...rest } = init
   const r = await fetch(`${JF_URL}${path}`, {
     ...rest,

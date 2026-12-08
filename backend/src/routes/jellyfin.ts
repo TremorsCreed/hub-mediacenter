@@ -8,7 +8,10 @@ import { Router } from 'express'
 import {
   jf, jfImage, jfUserIdForHubUser, jfItem, jfPrimary, jfSeriesPoster, jfBackdrop, ticksToMs,
   jellyfinConfigured, jellyfinUrl, isJellyfinId, JellyfinError,
+  jellyfinConfigInfo, loadJellyfinConfig, testJellyfin, cleanJellyfinUrl,
 } from '../jellyfin'
+import { db } from '../db'
+import { requireAdmin } from '../auth'
 
 const router = Router()
 
@@ -47,6 +50,44 @@ function toItem(it: any) {
 // GET /status
 router.get('/status', (_req, res) => {
   res.json({ connected: jellyfinConfigured(), server_url: jellyfinConfigured() ? jellyfinUrl() : null, server_machine_id: null })
+})
+
+// ── Connexion au serveur (Admin > Identifiants) ───────────────────────────────
+
+// GET /config : adresse en service, origine (base ou stack). Jamais la clé.
+router.get('/config', requireAdmin, (_req, res) => {
+  res.json(jellyfinConfigInfo())
+})
+
+// POST /config/test { url?, api_key? } : essai sans enregistrement.
+router.post('/config/test', requireAdmin, async (req, res) => {
+  res.json(await testJellyfin(String(req.body?.url ?? ''), String(req.body?.api_key ?? '')))
+})
+
+// PUT /config { url, api_key? } : enregistre après un essai réussi. Clé vide = on garde
+// celle déjà enregistrée ; tant que la clé vient de la stack, il faut la saisir.
+router.put('/config', requireAdmin, async (req, res) => {
+  const url = cleanJellyfinUrl(String(req.body?.url ?? ''))
+  const typed = String(req.body?.api_key ?? '').trim()
+  if (!url) return res.status(400).json({ error: 'Adresse du serveur requise' })
+  const test = await testJellyfin(url, typed)
+  if (!test.ok) return res.status(400).json({ error: test.message })
+  if (typed) {
+    await db.execute({ sql: 'UPDATE jellyfin_config SET url = ?, api_key = ?, updated_at = ? WHERE id = 1', args: [url, typed, Date.now()] })
+  } else if (jellyfinConfigInfo().source === 'db') {
+    await db.execute({ sql: 'UPDATE jellyfin_config SET url = ?, updated_at = ? WHERE id = 1', args: [url, Date.now()] })
+  } else {
+    return res.status(400).json({ error: 'Saisis la clé pour enregistrer une adresse différente de celle de la stack' })
+  }
+  await loadJellyfinConfig()
+  res.json({ ok: true, message: test.message, ...jellyfinConfigInfo() })
+})
+
+// DELETE /config : oublie les valeurs saisies, retour aux variables de la stack.
+router.delete('/config', requireAdmin, async (_req, res) => {
+  await db.execute({ sql: "UPDATE jellyfin_config SET url = '', api_key = '', updated_at = ? WHERE id = 1", args: [Date.now()] })
+  await loadJellyfinConfig()
+  res.json({ ok: true, ...jellyfinConfigInfo() })
 })
 
 // GET /sections : médiathèques vidéo visibles par l'utilisateur (TV en direct exclue :

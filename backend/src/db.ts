@@ -225,6 +225,15 @@ export async function initDb() {
     -- tout le code qui lit auth_token voit « non connecté » sans autre changement.
     ALTER TABLE plex_config ADD COLUMN IF NOT EXISTS parked_token TEXT NOT NULL DEFAULT '';
 
+    -- Jellyfin réglé depuis Admin > Identifiants. Ligne vide = variables de la stack.
+    CREATE TABLE IF NOT EXISTS jellyfin_config (
+      id INTEGER PRIMARY KEY DEFAULT 1,
+      url TEXT NOT NULL DEFAULT '',
+      api_key TEXT NOT NULL DEFAULT '',
+      updated_at BIGINT NOT NULL DEFAULT 0
+    );
+    INSERT INTO jellyfin_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
     CREATE TABLE IF NOT EXISTS lb_games (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,

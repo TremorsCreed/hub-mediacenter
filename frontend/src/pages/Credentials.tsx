@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, Credential, TmdbKeyStatus, TmdbKeyTest } from '../api'
 import PlexAccountCard from '../components/PlexAccountCard'
+import JellyfinCard from '../components/JellyfinCard'
 import { Plus, Trash2, Save, X, KeyRound, Music2, Link2, Clapperboard, ExternalLink, Film, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react'
 
 type CredType = Credential['type']
@@ -152,7 +153,7 @@ export default function Credentials() {
       </div>
 
       <p className="text-xs text-zinc-500">
-        Identifiants réutilisables : sources IPTV Xtream (à associer à un appareil), les apps Spotify et Trakt du Hub (une app chacune ; les membres y lient ensuite leur propre compte depuis leur profil), la clé TMDB (« Pour toi », affiches, import Netflix), et le compte Plex en bas de page.
+        Identifiants réutilisables : sources IPTV Xtream (à associer à un appareil), les apps Spotify et Trakt du Hub (une app chacune ; les membres y lient ensuite leur propre compte depuis leur profil), la clé TMDB (« Pour toi », affiches, import Netflix), puis, en bas de page, le serveur Jellyfin et le compte Plex.
       </p>
 
       {editing && (
@@ -387,6 +388,8 @@ export default function Credentials() {
           </div>
         ))}
       </div>
+
+      <JellyfinCard />
 
       <PlexAccountCard />
     </div>

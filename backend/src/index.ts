@@ -34,6 +34,7 @@ import artworkRouter from './routes/artwork'
 import appsRouter from './routes/apps'
 import gamesRouter from './routes/games'
 import frontstationRouter from './routes/frontstation'
+import recoRouter from './routes/reco'
 import { attachUser, requireAdmin } from './auth'
 import { preloadAll as preloadIptvVod, hydrate as hydrateIptvCache, loadRefreshSetting as loadIptvRefreshSetting } from './iptvVodCache'
 import { backfillWorks } from './migrations/backfillWorks'
@@ -49,6 +50,9 @@ let BUILD: { version: string; buildTime: string } = { version: '0.0.0', buildTim
 try { BUILD = JSON.parse(readFileSync(join(__dirname, 'build-info.json'), 'utf8')) } catch { /* dev (tsx) : pas de stamp */ }
 
 app.use(cors({ exposedHeaders: ['X-User-Id', 'X-Admin-Token'] }))
+// Import d'historique « Pour toi » : jusqu'à plusieurs milliers de lignes, au-delà de
+// la limite par défaut de 100 Ko. Déclaré avant le parseur global, qui laisse alors passer.
+app.use('/api/reco/history/import', express.json({ limit: '25mb' }))
 app.use(express.json())
 app.use(attachUser) // attache req.userId depuis le header X-User-Id
 
@@ -81,6 +85,7 @@ app.use('/api/artwork', artworkRouter)
 app.use('/api/apps', appsRouter)
 app.use('/api/games', gamesRouter)
 app.use('/api/frontstation', frontstationRouter)
+app.use('/api/reco', recoRouter)
 
 app.get('/health', (_req, res) => res.json({ ok: true, ts: Date.now() }))
 app.get('/api/version', (_req, res) => res.json(BUILD))

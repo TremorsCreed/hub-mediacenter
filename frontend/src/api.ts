@@ -983,6 +983,8 @@ export const api = {
     create: (u: { name: string; avatar_color?: string; is_admin?: boolean; pin?: string; nfc_token?: string; preferred_lang?: string }) => post<{ ok: boolean; id: number }>('/users', u),
     update: (id: number, u: { name?: string; avatar_color?: string; is_admin?: boolean; pin?: string; nfc_token?: string | null; preferred_lang?: string; default_device_id?: string | null; default_player?: string | null; autoplay_next?: boolean }) => put<{ ok: boolean }>(`/users/${id}`, u),
     remove: (id: number) => del<{ ok: boolean }>(`/users/${id}`),
+    // Ce que la suppression du profil emporterait.
+    footprint: (id: number) => get<ProfileFootprint[]>(`/users/${id}/footprint`),
     // Réglages perso (self-service) : layout dashboard + autoplay, du profil courant.
     savePrefs: (id: number, prefs: { dashboard_prefs?: DashboardPrefs; autoplay_next?: boolean; default_playlist_id?: number | null }) =>
       put<{ ok: boolean }>(`/users/${id}/prefs`, prefs),
@@ -1167,6 +1169,7 @@ export const api = {
     // Médiathèque servie par Jellyfin depuis 2026-12 (mêmes formes que l'ancien /plex).
     // Le compte Plex (PIN, Découvertes) garde ses routes /plex.
     status: () => get<{ connected: boolean; server_url: string | null; server_machine_id: string | null }>('/jellyfin/status'),
+    jellyfinAccounts: () => get<JellyfinAccount[]>('/jellyfin/accounts'),
     jellyfinConfig: () => get<JellyfinConfigInfo>('/jellyfin/config'),
     jellyfinTest: (url: string, api_key: string) => post<{ ok: boolean; message: string }>('/jellyfin/config/test', { url, api_key }),
     jellyfinSave: (url: string, api_key: string) => put<JellyfinConfigInfo & { ok: boolean; message: string }>('/jellyfin/config', { url, api_key }),
@@ -1272,5 +1275,7 @@ export interface NetflixImportJob {
   }
 }
 
+export interface JellyfinAccount { user_id: number; name: string | null; matched: boolean }
+export interface ProfileFootprint { label: string; n: number; mode: 'purge' | 'detach' }
 export interface JellyfinConfigInfo { url: string; has_key: boolean; key_hint: string; source: 'db' | 'env' | 'none'; env_available: boolean }
 export interface PlexAccountStatus { connected: boolean; disabled?: boolean; server_url: string | null; server_machine_id: string | null }

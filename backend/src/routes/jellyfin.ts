@@ -8,7 +8,7 @@ import { Router } from 'express'
 import {
   jf, jfImage, jfUserIdForHubUser, jfItem, jfPrimary, jfSeriesPoster, jfBackdrop, ticksToMs,
   jellyfinConfigured, jellyfinUrl, isJellyfinId, JellyfinError,
-  jellyfinConfigInfo, loadJellyfinConfig, testJellyfin, cleanJellyfinUrl,
+  jellyfinConfigInfo, loadJellyfinConfig, testJellyfin, cleanJellyfinUrl, jfAccountMap,
 } from '../jellyfin'
 import { db } from '../db'
 import { requireAdmin } from '../auth'
@@ -88,6 +88,11 @@ router.delete('/config', requireAdmin, async (_req, res) => {
   await db.execute({ sql: "UPDATE jellyfin_config SET url = '', api_key = '', updated_at = ? WHERE id = 1", args: [Date.now()] })
   await loadJellyfinConfig()
   res.json({ ok: true, ...jellyfinConfigInfo() })
+})
+
+// GET /accounts : compte Jellyfin associé à chaque profil du Hub (Admin > Profils).
+router.get('/accounts', requireAdmin, async (_req, res) => {
+  try { res.json(await jfAccountMap()) } catch (e) { fail(res, e) }
 })
 
 // GET /sections : médiathèques vidéo visibles par l'utilisateur (TV en direct exclue :

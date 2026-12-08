@@ -139,6 +139,20 @@ export async function jfUserIdForHubUser(hubUserId: number | null | undefined): 
   return admin.Id
 }
 
+// Compte Jellyfin de chaque profil Hub, pour l'admin : `matched` = un compte porte le
+// même nom ; sinon le profil se rabat sur le compte administrateur (`name`).
+export async function jfAccountMap(): Promise<{ user_id: number; name: string | null; matched: boolean }[]> {
+  const users = await jfUsers()
+  const adminName = process.env.JELLYFIN_ADMIN_USER
+  const fallback = (adminName && users.find(u => norm(u.Name) === norm(adminName)))
+    || users.find(u => u.Policy?.IsAdministrator) || users[0]
+  const { rows } = await db.execute('SELECT id, name FROM users')
+  return rows.map((r: any) => {
+    const hit = users.find(u => norm(u.Name) === norm(String(r.name)))
+    return { user_id: Number(r.id), name: (hit ?? fallback)?.Name ?? null, matched: !!hit }
+  })
+}
+
 // ── Sessions (pilotage des TV) ────────────────────────────────────────────────
 
 export interface JfSession {

@@ -43,7 +43,12 @@ async function wake(deviceId: string): Promise<WakeResult> {
     // Juste après le connect, l'appareil reste quelques instants « offline » le temps de
     // l'échange de clés : une seule relecture échouait (vu au 1er lancement après un
     // redéploiement). On relit donc jusqu'à obtenir une réponse.
-    await adb(['connect', serial], 6000)
+    // Le démon adb, lui, ne doit jamais être démarré par une commande à délai court :
+    // si le client est tué avant que le démon ait fini de démarrer, le démon s'arrête
+    // aussi (vu en prod : « daemon not running » après chaque essai). D'où le
+    // start-server explicite, avec un délai large.
+    await adb(['start-server'], 20000)
+    await adb(['connect', serial], 10000)
     const t = Date.now()
     while (state === null && Date.now() - t < RECONNECT_WAIT_MS) {
       await sleep(300)
@@ -69,6 +74,10 @@ async function wake(deviceId: string): Promise<WakeResult> {
   console.warn(`[wake] ${ip} : toujours pas éveillé après ${WAKE_WAIT_MS} ms (état de départ ${state})`)
   return 'timeout'
 }
+
+// Démon adb lancé dès le démarrage du backend : le premier lancement après un
+// redéploiement n'a plus à l'attendre.
+void adb(['start-server'], 30000).then(r => { if (r.code !== 0) console.warn('[wake] adb start-server :', r.out.trim().slice(0, 200)) })
 
 // Un seul réveil à la fois par appareil : deux lancements rapprochés partagent l'attente.
 const inFlight = new Map<string, Promise<WakeResult>>()

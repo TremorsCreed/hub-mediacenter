@@ -207,7 +207,7 @@ export default function Profiles() {
                 <Gamepad2 size={15} />
               </button>
             )}
-            {trakt?.app_configured && (
+            {trakt && (
               traktFor(u.id) ? (
                 <button onClick={() => unlinkTrakt(u.id, u.name)} className="text-red-400 hover:text-red-300 p-1.5 transition-colors" title="Délier Trakt">
                   <Clapperboard size={15} />
@@ -284,15 +284,9 @@ export default function Profiles() {
         <h2 className="text-sm font-semibold text-zinc-400 flex items-center gap-1.5">
           <Clapperboard size={14} className="text-red-400" /> Trakt
         </h2>
-        {!trakt?.app_configured ? (
-          <div className="bg-zinc-900 border border-zinc-800 rounded-lg px-4 py-3 text-xs text-zinc-400">
-            L'app Trakt n'est pas configurée. Définis <span className="text-zinc-200">TRAKT_CLIENT_ID</span> / <span className="text-zinc-200">TRAKT_CLIENT_SECRET</span> dans l'environnement du stack, puis chaque membre pourra lier son compte (icône <Clapperboard size={11} className="inline text-red-400" />).
-          </div>
-        ) : (
-          <p className="text-[11px] text-zinc-600">
-            Lie ton compte Trakt sur ton profil ci-dessus (icône <Clapperboard size={11} className="inline text-red-400" />) pour le suivi automatique « vu », le prochain épisode et la publication de listes.
-          </p>
-        )}
+        <p className="text-[11px] text-zinc-600">
+          Lie ton compte Trakt sur ton profil ci-dessus (icône <Clapperboard size={11} className="inline text-red-400" />) pour le suivi automatique « vu », le prochain épisode et la publication de listes. Chaque profil utilise sa propre app Trakt : la fenêtre de liaison demande ses clés (Client ID et Client Secret) la première fois.
+        </p>
       </div>
 
       {rommLink && (

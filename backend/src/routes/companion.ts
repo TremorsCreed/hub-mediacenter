@@ -4,6 +4,7 @@ import fs from 'fs'
 import { db } from '../db'
 import { isValidAdminToken } from '../auth'
 import { matchCatalogue } from '../companionMatch'
+import { traktPublicClientId } from '../traktKeys'
 
 // Sprint Companion : on reçoit un partage (URL TikTok au départ, généralisable),
 // on résout la caption via oEmbed, on en extrait un titre candidat, et on stocke
@@ -22,7 +23,6 @@ const router = Router()
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 const TRAKT_API = 'https://api.trakt.tv'
-const TRAKT_CLIENT_ID = process.env.TRAKT_CLIENT_ID ?? ''
 
 function clean(s: any): string {
   return String(s ?? '').replace(/\s+/g, ' ').trim()
@@ -488,6 +488,7 @@ type MatchCandidate = {
 // Si TRAKT_CLIENT_ID est absent (cas local), renvoie un tableau vide sans échouer :
 // la résolution des commentaires doit rester testable sans clé.
 async function searchTraktByTitle(title: string, limit = 8): Promise<MatchCandidate[]> {
+  const TRAKT_CLIENT_ID = await traktPublicClientId()
   if (!TRAKT_CLIENT_ID) return []
   try {
     const u = `${TRAKT_API}/search/movie,show?query=${encodeURIComponent(title)}&extended=full&limit=${limit}`
@@ -933,7 +934,7 @@ async function resolveShare(url: string): Promise<ResolveResult> {
     resolutionSource = 'caption'
   }
 
-  const tmdbSearchRan = !!TRAKT_CLIENT_ID
+  const tmdbSearchRan = !!(await traktPublicClientId())
 
   // type_guess / year_guess depuis le meilleur match si dispo, sinon l'heuristique.
   const topMatch = candidates[0] ?? null
@@ -1114,6 +1115,7 @@ function ficheImg(path?: string | null): string | null {
 // Appel REST Trakt (lecture publique). Renvoie data + Response, lance en cas
 // d'erreur HTTP (géré par le try/catch de la route).
 async function traktGet<T = any>(path: string): Promise<{ data: T; res: Response }> {
+  const TRAKT_CLIENT_ID = await traktPublicClientId()
   const r = await fetch(`${TRAKT_API}${path}`, {
     headers: {
       'Content-Type': 'application/json',
@@ -1146,7 +1148,7 @@ function youtubeKey(url?: string | null): string | null {
 }
 
 router.post('/fiche', async (req, res) => {
-  if (!TRAKT_CLIENT_ID) return res.status(503).json({ error: 'Trakt non configuré (TRAKT_CLIENT_ID manquant).' })
+  if (!(await traktPublicClientId())) return res.status(503).json({ error: 'Trakt non configuré : saisis les clés Trakt depuis un profil (bouton Trakt).' })
 
   const parsed = FicheSchema.safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() })

@@ -1,11 +1,11 @@
 import { Router } from 'express'
 import { z } from 'zod'
+import { traktPublicClientId } from '../traktKeys'
 
 const router = Router()
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 const TRAKT_API = 'https://api.trakt.tv'
-const CLIENT_ID = process.env.TRAKT_CLIENT_ID ?? ''
 
 function clean(s: any): string {
   return String(s ?? '').replace(/\s+/g, ' ').trim()
@@ -19,6 +19,7 @@ function img(path?: string | null): string | null {
 
 // Appel REST Trakt (lecture publique : client_id seul en trakt-api-key).
 async function trakt<T = any>(path: string): Promise<{ data: T; res: Response }> {
+  const CLIENT_ID = await traktPublicClientId()
   const res = await fetch(`${TRAKT_API}${path}`, {
     headers: {
       'Content-Type': 'application/json',
@@ -115,7 +116,7 @@ function resolveListPaths(input: string): { meta: string; items: string } | null
 
 // ── Recherche de listes ──────────────────────────────────────────────────────
 router.get('/search', async (req, res) => {
-  if (!CLIENT_ID) return res.status(503).json({ error: 'Trakt non configuré (TRAKT_CLIENT_ID manquant).' })
+  if (!(await traktPublicClientId())) return res.status(503).json({ error: 'Trakt non configuré : saisis les clés Trakt depuis un profil (bouton Trakt).' })
   const q = clean(req.query.q)
   if (q.length < 2) return res.json([])
   try {
@@ -142,7 +143,7 @@ router.get('/search', async (req, res) => {
 
 // ── Découverte : tendances (films + séries), client_id seul ──────────────────
 router.get('/discover', async (_req, res) => {
-  if (!CLIENT_ID) return res.status(503).json({ error: 'Trakt non configuré (TRAKT_CLIENT_ID manquant).' })
+  if (!(await traktPublicClientId())) return res.status(503).json({ error: 'Trakt non configuré : saisis les clés Trakt depuis un profil (bouton Trakt).' })
   try {
     const [mv, sh] = await Promise.all([
       trakt<any[]>('/movies/trending?limit=16&extended=full,images'),
@@ -170,7 +171,7 @@ router.get('/discover', async (_req, res) => {
 
 // ── Détail d'une liste (métadonnées + TOUS les items, paginés) ───────────────
 router.post('/scrape', async (req, res) => {
-  if (!CLIENT_ID) return res.status(503).json({ error: 'Trakt non configuré (TRAKT_CLIENT_ID manquant).' })
+  if (!(await traktPublicClientId())) return res.status(503).json({ error: 'Trakt non configuré : saisis les clés Trakt depuis un profil (bouton Trakt).' })
   const parsed = z.object({ url: z.string().min(1) }).safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: 'url ou id de liste requis' })
   const paths = resolveListPaths(parsed.data.url)

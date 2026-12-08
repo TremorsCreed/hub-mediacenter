@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db'
+import { TraktAppConfig, traktAppFor, traktUserApp, invalidateTraktPublicClientId } from '../traktKeys'
 
 // ── OAuth Trakt par profil (device flow, idéal TV) ───────────────────────────
 // Le token « suit le profil actif » (même design que Spotify). Sert au scrobbling
@@ -9,18 +10,7 @@ import { db } from '../db'
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 const TRAKT_API = 'https://api.trakt.tv'
 
-interface TraktAppConfig { client_id: string; client_secret: string }
-
-async function getAppConfig(): Promise<TraktAppConfig | null> {
-  const { rows } = await db.execute("SELECT data FROM credentials WHERE type = 'trakt_app' ORDER BY id LIMIT 1")
-  if (rows.length) {
-    const data = JSON.parse((rows[0] as any).data as string)
-    if (data.client_id && data.client_secret) return { client_id: data.client_id, client_secret: data.client_secret }
-  }
-  const id = process.env.TRAKT_CLIENT_ID, secret = process.env.TRAKT_CLIENT_SECRET
-  if (id && secret) return { client_id: id, client_secret: secret }
-  return null
-}
+// Clés de l'app API Trakt : par profil (voir traktKeys.ts).
 
 function authHeaders(token: string, clientId: string) {
   return { 'Content-Type': 'application/json', 'trakt-api-version': '2', 'trakt-api-key': clientId, 'User-Agent': UA, Authorization: `Bearer ${token}` }
@@ -48,7 +38,7 @@ async function getAccessToken(userId: number): Promise<string | null> {
   if (!row) return null
   if (Date.now() < row.expires_at - 60_000) return row.access_token
   if ((refreshFailedUntil.get(userId) ?? 0) > Date.now()) return null
-  const cfg = await getAppConfig()
+  const cfg = await traktAppFor(userId)
   if (!cfg) return null
   const r = await fetch(`${TRAKT_API}/oauth/token`, {
     method: 'POST',
@@ -74,7 +64,7 @@ async function getAccessToken(userId: number): Promise<string | null> {
 
 // Appel authentifié à l'API Trakt pour le compte d'un profil (helper pour le scrobbling).
 export async function traktFetch(userId: number, path: string, init: RequestInit = {}): Promise<Response> {
-  const cfg = await getAppConfig()
+  const cfg = await traktAppFor(userId)
   const token = await getAccessToken(userId)
   if (!cfg || !token) throw new Error('no_trakt_account')
   return fetch(`${TRAKT_API}${path}`, { ...init, headers: { ...authHeaders(token, cfg.client_id), ...(init.headers || {}) } })
@@ -117,24 +107,76 @@ const router = Router()
 
 // Statut : app configurée ? comptes liés ?
 router.get('/auth/status', async (_req, res) => {
-  const cfg = await getAppConfig()
+  const cfg = await traktAppFor(null)
   const { rows } = await db.execute('SELECT user_id, username, name, image FROM trakt_accounts')
+  const apps = await db.execute('SELECT user_id FROM trakt_apps')
   res.json({
     app_configured: !!cfg,
+    // Profils qui ont saisi leurs propres clés d'app Trakt.
+    app_users: apps.rows.map((r: any) => Number(r.user_id)),
     accounts: rows.map((r: any) => ({ user_id: r.user_id, username: r.username, name: r.name, image: r.image })),
   })
 })
 
+// Vérifie un client_id auprès de Trakt (demande de code device : 401 si l'app
+// n'existe pas). Le secret n'est vérifié qu'à la fin de la liaison.
+async function checkClientId(clientId: string): Promise<'ok' | 'invalid' | 'unreachable'> {
+  try {
+    const r = await fetch(`${TRAKT_API}/oauth/device/code`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
+      body: JSON.stringify({ client_id: clientId }), signal: AbortSignal.timeout(10000) as any,
+    })
+    if (r.ok) return 'ok'
+    return r.status === 401 || r.status === 403 ? 'invalid' : 'unreachable'
+  } catch { return 'unreachable' }
+}
+
+// Clés de l'app Trakt d'un profil : lecture (sans le secret), saisie, suppression.
+router.get('/auth/app/:userId', async (req, res) => {
+  const userId = Number(req.params.userId)
+  if (!Number.isFinite(userId)) return res.status(400).json({ error: 'bad_user_id' })
+  const app = await traktUserApp(userId)
+  res.json({ configured: !!app, client_id_hint: app ? `${app.client_id.slice(0, 6)}…` : null })
+})
+
+router.put('/auth/app/:userId', async (req, res) => {
+  const userId = Number(req.params.userId)
+  if (!Number.isFinite(userId)) return res.status(400).json({ error: 'bad_user_id' })
+  const parsed = z.object({ client_id: z.string().trim().min(20), client_secret: z.string().trim().min(20) }).safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: 'Client ID et Client Secret requis (copiés depuis trakt.tv).' })
+  const check = await checkClientId(parsed.data.client_id)
+  if (check === 'invalid') return res.status(400).json({ error: 'Trakt ne reconnaît pas ce Client ID. Vérifie-le sur trakt.tv > Settings > Your API Apps.' })
+  if (check === 'unreachable') return res.status(502).json({ error: 'Trakt injoignable, réessaie dans un instant.' })
+  await db.execute({
+    sql: `INSERT INTO trakt_apps (user_id, client_id, client_secret, updated_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET client_id = excluded.client_id, client_secret = excluded.client_secret, updated_at = excluded.updated_at`,
+    args: [userId, parsed.data.client_id, parsed.data.client_secret, Date.now()],
+  })
+  refreshFailedUntil.delete(userId)
+  invalidateTraktPublicClientId()
+  console.log(`[trakt] clés d'app enregistrées pour le profil ${userId}`)
+  res.json({ ok: true })
+})
+
+router.delete('/auth/app/:userId', async (req, res) => {
+  const userId = Number(req.params.userId)
+  if (!Number.isFinite(userId)) return res.status(400).json({ error: 'bad_user_id' })
+  await db.execute({ sql: 'DELETE FROM trakt_apps WHERE user_id = ?', args: [userId] })
+  invalidateTraktPublicClientId()
+  res.json({ ok: true })
+})
+
 // Démarre le device flow : renvoie user_code + verification_url à afficher.
 router.post('/auth/device/start', async (req, res) => {
-  const cfg = await getAppConfig()
-  if (!cfg) return res.status(400).json({ error: 'trakt_app_not_configured' })
   const userId = req.query.user_id !== undefined ? parseInt(String(req.query.user_id), 10) : (req as any).userId
   if (userId === null || userId === undefined || !Number.isFinite(userId)) return res.status(400).json({ error: 'user_id_required' })
+  const cfg = await traktAppFor(userId)
+  if (!cfg) return res.status(400).json({ error: 'trakt_app_missing' })
   const r = await fetch(`${TRAKT_API}/oauth/device/code`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
     body: JSON.stringify({ client_id: cfg.client_id }),
   })
+  if (r.status === 401 || r.status === 403) return res.status(400).json({ error: 'trakt_app_invalid' })
   if (!r.ok) return res.status(502).json({ error: 'device_code_failed' })
   const d: any = await r.json()
   gcPending()
@@ -146,17 +188,18 @@ router.post('/auth/device/start', async (req, res) => {
 router.post('/auth/device/poll', async (req, res) => {
   const parsed = z.object({ device_code: z.string().min(8) }).safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: 'device_code requis' })
-  const cfg = await getAppConfig()
-  if (!cfg) return res.status(400).json({ error: 'trakt_app_not_configured' })
   gcPending()
   const p = pending.get(parsed.data.device_code)
   if (!p) return res.json({ status: 'expired' })
+  const cfg = await traktAppFor(p.user_id)
+  if (!cfg) return res.json({ status: 'error' })
   const r = await fetch(`${TRAKT_API}/oauth/device/token`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
     body: JSON.stringify({ code: parsed.data.device_code, client_id: cfg.client_id, client_secret: cfg.client_secret }),
   })
   if (r.status === 400) return res.json({ status: 'pending' })
   if (r.status === 404) return res.json({ status: 'error' })
+  if (r.status === 401) return res.json({ status: 'error', reason: 'bad_secret' })
   if (r.status === 409) return res.json({ status: 'linked' }) // déjà utilisé
   if (r.status === 410) { pending.delete(parsed.data.device_code); return res.json({ status: 'expired' }) }
   if (r.status === 418) { pending.delete(parsed.data.device_code); return res.json({ status: 'denied' }) }
@@ -232,7 +275,7 @@ const PushSchema = z.object({
 router.post('/lists/push', async (req, res) => {
   const userId = req.query.user_id !== undefined ? parseInt(String(req.query.user_id), 10) : (req as any).userId
   if (userId == null || !Number.isFinite(userId)) return res.status(400).json({ error: 'user_id_required' })
-  if (!(await getAppConfig())) return res.status(400).json({ error: 'Trakt non configuré : client_id/secret de l\'app manquants côté serveur.' })
+  if (!(await traktAppFor(userId))) return res.status(400).json({ error: 'Trakt non configuré : client_id/secret de l\'app manquants côté serveur.' })
   const acc = await getAccountRow(userId)
   if (!acc) return res.status(400).json({ error: 'no_trakt_account' })
   const parsed = PushSchema.safeParse(req.body)

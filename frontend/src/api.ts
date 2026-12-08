@@ -143,6 +143,7 @@ export interface TraktAccount {
 }
 export interface TraktStatus {
   app_configured: boolean
+  app_users?: number[]
   accounts: TraktAccount[]
 }
 export interface TraktDeviceStart {
@@ -1005,7 +1006,9 @@ export const api = {
     auth: {
       status: () => get<TraktStatus>('/trakt/auth/status'),
       deviceStart: (userId: number) => post<TraktDeviceStart>(`/trakt/auth/device/start?user_id=${userId}`, {}),
-      devicePoll: (device_code: string) => post<{ status: 'pending' | 'linked' | 'expired' | 'denied' | 'error'; profile?: { username: string; name: string; image?: string } }>('/trakt/auth/device/poll', { device_code }),
+      app: (userId: number) => get<{ configured: boolean; client_id_hint: string | null }>(`/trakt/auth/app/${userId}`),
+      saveApp: (userId: number, keys: { client_id: string; client_secret: string }) => put<{ ok: boolean }>(`/trakt/auth/app/${userId}`, keys),
+      devicePoll: (device_code: string) => post<{ status: 'pending' | 'linked' | 'expired' | 'denied' | 'error'; reason?: string; profile?: { username: string; name: string; image?: string } }>('/trakt/auth/device/poll', { device_code }),
       unlink: (userId: number) => del<{ ok: boolean }>(`/trakt/auth/unlink/${userId}`),
     },
     watched: () => get<TraktWatched>('/trakt/watched'),

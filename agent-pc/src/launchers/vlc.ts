@@ -19,8 +19,8 @@ function findVlc(): string | null {
   switch (platform()) {
     case 'win32':
       candidates.push(
-        'C:\Program Files\VideoLAN\VLC\vlc.exe',
-        'C:\Program Files (x86)\VideoLAN\VLC\vlc.exe'
+        'C:\\Program Files\\VideoLAN\\VLC\\vlc.exe',
+        'C:\\Program Files (x86)\\VideoLAN\\VLC\\vlc.exe'
       )
       break
     case 'darwin':
@@ -57,11 +57,14 @@ export async function launchVlc(streamUrl: string, opts: VlcOptions = {}): Promi
     ]
     if (opts.fullscreen !== false) args.unshift('--fullscreen')
     if (opts.startSeconds && opts.startSeconds > 0) args.push(`--start-time=${Math.floor(opts.startSeconds)}`)
+    const report = (s: VlcStatus) => { try { opts.onStatus?.(s) } catch { /* le suivi ne casse pas la lecture */ } }
     const child = spawn(vlc, args, { detached: true, stdio: 'ignore' })
+    // VLC introuvable ou refusé : l'erreur arrive ici, pas dans le try. Sans cet écouteur
+    // elle ferait tomber l'agent.
+    child.once('error', (e) => { console.error('[vlc] lancement impossible :', e.message); report({ state: 'stopped', title: '', positionMs: 0, durationMs: 0 }) })
     child.unref()
 
     const auth = 'Basic ' + Buffer.from(`:${password}`).toString('base64')
-    const report = (s: VlcStatus) => { try { opts.onStatus?.(s) } catch { /* le suivi ne casse pas la lecture */ } }
     const timer = setInterval(async () => {
       try {
         const r = await fetch(`http://127.0.0.1:${port}/requests/status.json`, { headers: { Authorization: auth }, signal: AbortSignal.timeout(2000) })
@@ -70,7 +73,9 @@ export async function launchVlc(streamUrl: string, opts: VlcOptions = {}): Promi
         const meta = j?.information?.category?.meta ?? {}
         report({
           state: j.state === 'playing' ? 'playing' : j.state === 'paused' ? 'paused' : 'stopped',
-          title: String(meta.title ?? meta.filename ?? ''),
+          // VLC coupe « Artiste - Titre » en deux champs : on les recolle pour rendre au Hub
+          // le nom de piste complet tel qu'il l'a écrit dans la liste de lecture.
+          title: [meta.artist, meta.title ?? meta.filename].filter(Boolean).join(' - '),
           // `position` (0..1) × durée : plus fin que `time`, qui est en secondes entières.
           positionMs: Math.round((Number(j.position) || 0) * (Number(j.length) || 0) * 1000) || Math.round((Number(j.time) || 0) * 1000),
           durationMs: Math.round((Number(j.length) || 0) * 1000),

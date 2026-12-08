@@ -13,8 +13,8 @@ export default function Settings() {
           <span className="font-medium text-sm">Sécurité</span>
         </div>
         <p className="text-xs text-zinc-500">
-          Le PIN administrateur protège cette section et les catégories verrouillées. Il se change sur le profil
-          administrateur (crayon, puis « PIN »), de 4 à 8 chiffres : préfère 6 chiffres ou plus. Après 5 essais
+          Le PIN administrateur protège cette section et les catégories verrouillées. Il se change dans Profils,
+          avec le bouton « PIN » sur la ligne d'un administrateur, de 4 à 8 chiffres : préfère 6 chiffres ou plus. Après 5 essais
           ratés, la saisie est bloquée 1 minute, puis de plus en plus longtemps.
         </p>
         <p className="text-xs text-zinc-500">

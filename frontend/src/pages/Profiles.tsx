@@ -400,10 +400,10 @@ export default function Profiles() {
                 <p>Ce profil ne possède rien : ni favoris, ni playlists, ni historique, ni compte lié.</p>
               ) : (
                 <>
-                  <p>Partent avec lui :</p>
+                  <p>Ce qui lui est rattaché :</p>
                   <ul className="list-disc pl-5 space-y-0.5 text-zinc-300">
                     {removing.items.map(i => (
-                      <li key={i.label}>{i.n.toLocaleString('fr-CH')} {i.label}{i.mode === 'detach' ? ' (gardées, mais détachées du profil)' : ''}</li>
+                      <li key={i.label}>{i.n.toLocaleString('fr-CH')} {i.label}{i.mode === 'detach' ? ' : gardées, mais détachées du profil' : ' : supprimé avec le profil'}</li>
                     ))}
                   </ul>
                 </>

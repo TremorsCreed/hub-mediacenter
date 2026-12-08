@@ -16,56 +16,6 @@ function Badge({ m }: { m: AdminModule }) {
   return <span className="text-[10px] uppercase tracking-wider text-zinc-600">À configurer</span>
 }
 
-// Une ligne par profil du Hub : sa propre clé pour ce module, testée à l'enregistrement.
-function ProfileRow({ m, p, onChanged }: { m: AdminModule; p: AdminModule['profiles'][number]; onChanged: () => void }) {
-  const field = m.profile_fields[0]
-  const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
-
-  const save = async () => {
-    setBusy(true); setNote(null)
-    try {
-      const r = await api.modules.saveProfile(m.id, p.user_id, { [field.key]: value.trim() })
-      setValue('')
-      setNote({ ok: true, text: r.account ? `Relié au compte ${r.account}.` : 'Enregistré.' })
-      onChanged()
-    } catch (e: any) { setNote({ ok: false, text: e.message || 'Clé refusée.' }) }
-    finally { setBusy(false) }
-  }
-  const remove = async () => {
-    if (!confirm(`Retirer la clé de ${p.name} ?`)) return
-    setBusy(true); setNote(null)
-    try { await api.modules.resetProfile(m.id, p.user_id); onChanged() }
-    catch (e: any) { setNote({ ok: false, text: e.message || 'Action impossible.' }) }
-    finally { setBusy(false) }
-  }
-
-  return (
-    <div className="py-2 border-t border-zinc-800 first:border-t-0">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="w-28 shrink-0">
-          <div className="text-sm font-medium truncate">{p.name}</div>
-          <div className={`text-[11px] ${p.configured ? 'text-emerald-500' : 'text-zinc-600'}`}>{p.configured ? (p.account ? `Compte ${p.account}` : 'Relié') : 'Sans clé'}</div>
-        </div>
-        <label className="flex-1 min-w-[10rem]">
-          <span className="sr-only">{field.label} de {p.name}</span>
-          <input type="password" autoComplete="off" className={INPUT} value={value} onChange={e => setValue(e.target.value)} placeholder={p.configured ? 'Enregistrée (coller une clé pour la remplacer)' : `${field.label} de ${p.name}`} />
-        </label>
-        <button onClick={save} disabled={busy || !value.trim()} className={`${BTN} bg-zinc-800 hover:bg-zinc-700`}>
-          {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />} Relier
-        </button>
-        {p.configured && (
-          <button onClick={remove} disabled={busy} aria-label={`Retirer la clé de ${p.name}`} title="Retirer la clé" className="w-11 h-11 flex items-center justify-center text-zinc-600 hover:text-red-400 transition-colors disabled:opacity-40">
-            <Trash2 size={14} />
-          </button>
-        )}
-      </div>
-      {note && <p role="status" className={`text-xs mt-1 ${note.ok ? 'text-emerald-400' : 'text-red-400'}`}>{note.text}</p>}
-    </div>
-  )
-}
-
 function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void }) {
   const Icon = ICONS[m.icon] ?? Puzzle
   const [open, setOpen] = useState(!m.legacy && !m.configured)
@@ -168,9 +118,14 @@ function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void })
 
               {m.configured && m.profile_fields.length > 0 && (
                 <div className="pt-3 mt-1 border-t border-zinc-800 space-y-1">
-                  <h3 className="text-sm font-medium">Par profil</h3>
-                  {m.profile_help && <p className="text-xs text-zinc-500">{m.profile_help}</p>}
-                  <div>{m.profiles.map(p => <ProfileRow key={p.user_id} m={m} p={p} onChanged={onChanged} />)}</div>
+                  <h3 className="text-sm font-medium">Profils reliés</h3>
+                  <p className="text-xs text-zinc-500">
+                    {m.profiles.filter(p => p.configured).length === 0
+                      ? 'Aucun profil relié pour l'instant.'
+                      : m.profiles.filter(p => p.configured).map(p => p.account ? `${p.name} (${p.account})` : p.name).join(', ') + '.'}
+                    {' '}Chaque profil se relie avec sa propre clé dans{' '}
+                    <Link to="/admin/profiles" className="text-amber-400 hover:underline">Profils</Link>.
+                  </p>
                 </div>
               )}
             </>

@@ -34,7 +34,7 @@ type Cfg = AbsConfig
 async function cfgOr409(req: any, res: any): Promise<Cfg | null> {
   if (!(await absUrl())) { res.status(409).json({ error: 'Le module Livres audio n\'est pas configuré.', code: 'not_configured' }); return null }
   const cfg = await absConfigFor(uid(req))
-  if (!cfg) res.status(409).json({ error: 'Ce profil n\'est pas relié à Audiobookshelf : il lui faut sa clé d\'API.', code: 'not_linked' })
+  if (!cfg) res.status(409).json({ error: 'Ce profil n\'est pas relié à Audiobookshelf. Un administrateur peut ajouter sa clé dans Admin > Profils.', code: 'not_linked' })
   return cfg
 }
 function fail(res: any, e: any) {

@@ -283,7 +283,7 @@ export default function Audiobooks() {
       {err && (
         <div role="alert" className="text-sm rounded px-3 py-2 bg-zinc-900 border border-zinc-800 text-zinc-300 flex flex-wrap items-center gap-2">
           <AlertCircle size={14} className="text-amber-400 shrink-0" /> {err.text}
-          {err.setup && <Link to="/admin/modules" className="text-amber-400 hover:underline">Ouvrir Admin &gt; Modules</Link>}
+          {err.setup && <Link to={/relié/i.test(err.text) ? '/admin/profiles' : '/admin/modules'} className="text-amber-400 hover:underline">{/relié/i.test(err.text) ? 'Ouvrir Profils' : 'Ouvrir Admin > Modules'}</Link>}
         </div>
       )}
 

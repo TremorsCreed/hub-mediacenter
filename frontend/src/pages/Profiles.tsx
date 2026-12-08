@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, User, Device, SpotifyStatus, TraktStatus, JellyfinAccount, ProfileFootprint } from '../api'
+import { api, User, Device, SpotifyStatus, TraktStatus, JellyfinAccount, ProfileFootprint, AdminModule } from '../api'
 import { useUser, initials } from '../UserContext'
-import { ShieldCheck, Plus, Trash2, Pencil, X, Loader2, Nfc, Music2, Clapperboard, Gamepad2, FileUp, KeyRound, Library, AlertTriangle } from 'lucide-react'
+import { ShieldCheck, Plus, Trash2, Pencil, X, Loader2, Nfc, Music2, Clapperboard, Gamepad2, FileUp, KeyRound, Library, AlertTriangle, Headphones, Puzzle } from 'lucide-react'
 import TraktLinkModal from '../components/TraktLinkModal'
 import RommLinkModal from '../components/RommLinkModal'
+import ModuleKeyModal from '../components/ModuleKeyModal'
 import NetflixImportModal from '../components/NetflixImportModal'
 
 // Lecteurs IPTV proposés comme défaut de profil ('' = suit le réglage de l'appareil)
@@ -56,6 +57,16 @@ export default function Profiles() {
   const [traktLink, setTraktLink] = useState<{ userId: number; name: string } | null>(null)
   const [netflixFor, setNetflixFor] = useState<{ userId: number; name: string; trakt: boolean } | null>(null)
   const [rommLink, setRommLink] = useState<{ userId: number; name: string } | null>(null)
+  // Modules actifs qui demandent un réglage par profil (ex. la clé d'API Audiobookshelf).
+  const [profileModules, setProfileModules] = useState<AdminModule[]>([])
+  const [moduleLink, setModuleLink] = useState<{ module: AdminModule; userId: number; name: string } | null>(null)
+  const loadModules = () => api.modules.admin().then(l => setProfileModules(l.filter(m => m.enabled && m.profile_fields.length > 0))).catch(() => {})
+  const unlinkModule = async (m: AdminModule, userId: number, name: string) => {
+    if (!confirm(`Délier ${name} de ${m.label} ?
+Sa clé sera oubliée, il faudra la ressaisir pour le relier.`)) return
+    await api.modules.resetProfile(m.id, userId).catch(() => {})
+    loadModules()
+  }
   const [linking, setLinking] = useState<number | null>(null)
   const [devices, setDevices] = useState<Device[]>([])
   const [jfAccounts, setJfAccounts] = useState<JellyfinAccount[]>([])
@@ -70,7 +81,7 @@ export default function Profiles() {
   const jfFor = (userId: number) => jfAccounts.find(a => a.user_id === userId) ?? null
   const loadSpotify = () => api.spotify.status().then(setSpotify).catch(() => setSpotify(null))
   const loadTrakt = () => api.trakt.auth.status().then(setTrakt).catch(() => setTrakt(null))
-  useEffect(() => { load(); loadSpotify(); loadTrakt(); api.devices.list().then(setDevices).catch(() => {}) }, [])
+  useEffect(() => { load(); loadSpotify(); loadTrakt(); loadModules(); api.devices.list().then(setDevices).catch(() => {}) }, [])
 
   const unlinkRomm = async (userId: number, name: string) => {
     if (!confirm(`Dissocier le compte RomM de « ${name} » ?`)) return
@@ -291,6 +302,19 @@ export default function Profiles() {
                   {linking === u.id ? <Loader2 size={13} className="animate-spin" /> : <Music2 size={13} />} Lier Spotify
                 </button>
               ))}
+              {profileModules.map(m => {
+                const link = m.profiles.find(p => p.user_id === u.id)
+                const Icon = m.icon === 'headphones' ? Headphones : Puzzle
+                return link?.configured ? (
+                  <button key={m.id} onClick={() => unlinkModule(m, u.id, u.name)} className={`${CHIP} border-zinc-800 text-zinc-300 hover:border-red-500/50`} title="Cliquer pour délier" aria-label={`Délier ${u.name} de ${m.label}`}>
+                    <Icon size={13} className="text-amber-400" /> <span className="truncate">{m.label}{link.account ? ` : ${link.account}` : ''}</span> <X size={12} className="text-zinc-500" />
+                  </button>
+                ) : (
+                  <button key={m.id} onClick={() => setModuleLink({ module: m, userId: u.id, name: u.name })} className={`${CHIP} ${CHIP_ADD}`} aria-label={`Relier ${u.name} à ${m.label}`}>
+                    <Icon size={13} /> {m.label}
+                  </button>
+                )
+              })}
               <button onClick={() => setNetflixFor({ userId: u.id, name: u.name, trakt: !!tk })} className={`${CHIP} ${CHIP_ADD}`} aria-label={`Importer l'historique Netflix de ${u.name}`}>
                 <FileUp size={13} /> Importer Netflix
               </button>
@@ -339,6 +363,16 @@ export default function Profiles() {
           </>
         )}
       </div>
+
+      {moduleLink && (
+        <ModuleKeyModal
+          module={moduleLink.module}
+          userId={moduleLink.userId}
+          name={moduleLink.name}
+          onClose={() => setModuleLink(null)}
+          onLinked={() => { setModuleLink(null); loadModules() }}
+        />
+      )}
 
       {rommLink && (
         <RommLinkModal

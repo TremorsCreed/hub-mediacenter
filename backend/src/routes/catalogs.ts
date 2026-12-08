@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db'
+import { getModule } from '../modules/registry'
 
 // Visibilité des catalogues dans la navigation (réglage global, stocké dans le
 // singleton app_settings id=1). Masquer un catalogue le retire de la sidebar et
@@ -9,7 +10,8 @@ import { db } from '../db'
 // Volontairement hors requireAdmin : le bouton vit dans la sidebar, pas dans Admin.
 const router = Router()
 
-const KeySchema = z.enum(['discover', 'iptv', 'plex', 'launchbox', 'games'])
+// Une clé de catalogue est l'identifiant d'un module du registre.
+const KeySchema = z.string().refine(k => !!getModule(k), 'Catalogue inconnu')
 export type CatalogKey = z.infer<typeof KeySchema>
 
 async function readHidden(): Promise<CatalogKey[]> {

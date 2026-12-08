@@ -7,6 +7,8 @@ import { jf, jellyfinConfigured, jellyfinUrl } from '../jellyfin'
 import { tmdbKeyInfo, checkTmdbKey, maskTmdbKey } from '../tmdbKey'
 import { getRefreshHours } from '../iptvVodCache'
 import { startCompute } from '../reco/service'
+import { listModules, readModule, isModuleConfigured } from '../modules/registry'
+import '../modules/audiobookshelf'
 
 // Tableau de santé de la section Admin (monté derrière requireAdmin) : une ligne par
 // service dont dépend le Hub, pour répondre d'un coup d'œil à « qu'est-ce qui tourne ? ».
@@ -102,6 +104,18 @@ async function llmService(): Promise<Service> {
   return { ...base, state: 'ok', detail: `${active}${(p[0] as any)?.model ? ' · ' + (p[0] as any).model : ''}${fallback ? ` · secours : ${fallback}` : ''}` }
 }
 
+// Une ligne de santé par module du registre qui sait se tester.
+function moduleServices(safe: (p: Promise<Service>, key: string, label: string) => Promise<Service>): Promise<Service>[] {
+  return listModules().filter(d => !d.legacy && d.test).map(def => safe((async (): Promise<Service> => {
+    const base = { key: def.id, label: def.label, link: '/admin/modules' }
+    const m = await readModule(def.id)
+    if (!isModuleConfigured(def, m.config)) return { ...base, state: 'off', detail: 'Non configuré' }
+    if (!m.enabled) return { ...base, state: 'off', detail: 'Éteint' }
+    const t = await def.test!(m.config)
+    return { ...base, state: t.ok ? 'ok' : 'ko', detail: t.detail }
+  })(), def.id, def.label))
+}
+
 router.get('/health', async (_req, res) => {
   const safe = (p: Promise<Service>, key: string, label: string) =>
     p.catch((e): Service => ({ key, label, state: 'ko', detail: String(e?.message ?? e).slice(0, 120) }))
@@ -113,6 +127,7 @@ router.get('/health', async (_req, res) => {
     safe(linkedAppService('spotify', 'Spotify', 'spotify_app', 'spotify_accounts'), 'spotify', 'Spotify'),
     safe(plexService(), 'plex', 'Compte Plex (Découvrir)'),
     safe(llmService(), 'llm', 'IA du companion'),
+    ...moduleServices(safe),
   ])
 
   const { rows: reco } = await db.execute(
@@ -148,7 +163,7 @@ router.delete('/devices/stale', async (_req, res) => {
 
 // ── Page Système : sauvegarde et maintenance ─────────────────────────────────
 
-const SECRET_KEYS = new Set(['pass', 'password', 'client_secret', 'api_key', 'xtream_pass', 'pin_hash', 'auth_token', 'parked_token', 'access_token', 'refresh_token', 'nfc_token'])
+const SECRET_KEYS = new Set(['pass', 'password', 'client_secret', 'api_key', 'xtream_pass', 'pin_hash', 'auth_token', 'parked_token', 'access_token', 'refresh_token', 'nfc_token', 'stream_secret'])
 // Retire les secrets d'une ligne (y compris dans une colonne JSON), en gardant la trace
 // qu'il y en avait un : la sauvegarde sert à reconstruire la configuration, pas à
 // transporter des mots de passe.
@@ -166,7 +181,7 @@ function scrub(v: any): any {
   return typeof v === 'bigint' ? Number(v) : v
 }
 
-const EXPORT_TABLES = ['users', 'devices', 'device_config', 'credentials', 'iptv_category_prefs', 'app_settings', 'llm_providers', 'llm_settings', 'jellyfin_config', 'playlists', 'playlist_items', 'favorites']
+const EXPORT_TABLES = ['module_config', 'users', 'devices', 'device_config', 'credentials', 'iptv_category_prefs', 'app_settings', 'llm_providers', 'llm_settings', 'jellyfin_config', 'playlists', 'playlist_items', 'favorites']
 
 // GET /export : configuration du Hub en JSON, sans aucun secret.
 router.get('/export', async (_req, res) => {

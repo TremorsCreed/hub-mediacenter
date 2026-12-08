@@ -27,6 +27,9 @@ import traktRouter from './routes/trakt'
 import traktAuthRouter from './routes/traktAuth'
 import spotifyRouter from './routes/spotify'
 import companionRouter from './routes/companion'
+import modulesRouter from './routes/modules'
+import audiobookshelfRouter, { initAudiobookshelf } from './routes/audiobookshelf'
+import { initModules } from './modules/registry'
 import llmRouter from './routes/llm'
 import settingsRouter from './routes/settings'
 import catalogsRouter from './routes/catalogs'
@@ -73,6 +76,8 @@ app.use('/api/companion', companionRouter)
 app.use('/api/llm', requireAdmin, llmRouter)
 app.use('/api/settings', requireAdmin, settingsRouter)
 app.use('/api/catalogs', catalogsRouter)
+app.use('/api/modules', modulesRouter)
+app.use('/api/audiobookshelf', audiobookshelfRouter)
 app.use('/api/devices/:id/config', requireAdmin, configRouter)
 app.use('/api/devices', devicesRouter)
 app.use('/api/discover', discoverRouter)
@@ -98,6 +103,8 @@ app.get('/api/version', (_req, res) => res.json(BUILD))
 async function start() {
   await initDb()
   await loadJellyfinConfig()
+  await initModules()
+  await initAudiobookshelf()
   // Recharge les sessions admin encore valides (elles survivent ainsi au redéploiement).
   await db.execute({ sql: 'DELETE FROM admin_sessions WHERE expires_at < ?', args: [Date.now()] }).catch(() => {})
   await db.execute('SELECT token_hash, expires_at FROM admin_sessions')

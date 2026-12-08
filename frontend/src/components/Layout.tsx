@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { Library, History, Film, Radio, Compass, Gamepad2, Joystick, ChevronLeft, ChevronRight, ShieldCheck, Home, ListVideo, Sparkles, WandSparkles, Menu, Eye, EyeOff } from 'lucide-react'
-import { api, CATALOGS_CHANGED, type CatalogKey } from '../api'
+import { Library, History, Film, Radio, Compass, Gamepad2, Joystick, ChevronLeft, ChevronRight, ShieldCheck, Headphones, Puzzle, Home, ListVideo, Sparkles, WandSparkles, Menu, Eye, EyeOff } from 'lucide-react'
+import { api, CATALOGS_CHANGED, type CatalogKey, type HubModule } from '../api'
 import { useUser, initials } from '../UserContext'
 import { usePersistedState } from '../usePersistedState'
 import { useIsMobile } from '../useMediaQuery'
@@ -24,7 +24,12 @@ const CATALOGS: { key: CatalogKey; label: string; to: string; icon: typeof Compa
   { key: 'games', label: 'Jeux', to: '/catalog/games', icon: Joystick },
 ]
 
+// Icônes des modules venus du registre (le serveur donne un nom, l'écran le dessine).
+const MODULE_ICONS: Record<string, typeof Compass> = { compass: Compass, radio: Radio, film: Film, gamepad: Gamepad2, joystick: Joystick, headphones: Headphones }
+
 export default function Layout() {
+  // Modules du registre qui ne font pas partie des catalogues d'origine (Livres audio…).
+  const [extraModules, setExtraModules] = useState<HubModule[]>([])
   const [modules, setModules] = useState<{ plex: boolean; iptv: boolean; discover: boolean; launchbox: boolean; games: boolean }>({ plex: false, iptv: false, discover: false, launchbox: false, games: true })
   const [inboxCount, setInboxCount] = useState(0)
   // Catalogues masqués (réglage global) + mode gestion qui révèle les masqués et
@@ -71,6 +76,7 @@ export default function Layout() {
       // plex = médiathèque Jellyfin ; Découvertes s'appuie encore sur le compte Plex.
       setModules({ plex: plex.connected, iptv: iptv.length > 0, discover: plexAccount.connected, launchbox: lbPlatforms.length > 0, games: true })
     })
+    api.modules.list().then(list => setExtraModules(list.filter(m => !m.legacy && m.available))).catch(() => { /* backend plus ancien : menu d'origine */ })
   }, [])
 
   useEffect(() => { refreshModules() }, [location.pathname, refreshModules])
@@ -88,10 +94,10 @@ export default function Layout() {
   }, [])
   useEffect(() => { refreshHiddenCatalogs() }, [refreshHiddenCatalogs])
   useEffect(() => {
-    const onChanged = () => refreshHiddenCatalogs()
+    const onChanged = () => { refreshHiddenCatalogs(); refreshModules() }
     window.addEventListener(CATALOGS_CHANGED, onChanged)
     return () => window.removeEventListener(CATALOGS_CHANGED, onChanged)
-  }, [refreshHiddenCatalogs])
+  }, [refreshHiddenCatalogs, refreshModules])
   // Plus rien de masqué : le bouton de gestion disparaît, on sort du mode pour ne
   // pas laisser les yeux épinglés sans moyen de les replier.
   useEffect(() => { if (hiddenCatalogs.length === 0) setManageCatalogs(false) }, [hiddenCatalogs])
@@ -205,8 +211,8 @@ export default function Layout() {
               </div>
           }
 
-          {CATALOGS.map(({ key, label, to, icon: Icon }) => {
-            if (!modules[key]) return null
+          {[...CATALOGS, ...extraModules.map(m => ({ key: m.id, label: m.label, to: m.route, icon: MODULE_ICONS[m.icon] ?? Puzzle }))].map(({ key, label, to, icon: Icon }) => {
+            if (key in modules && !(modules as Record<string, boolean>)[key]) return null
             const isHidden = hiddenCatalogs.includes(key)
             // Un catalogue masqué ne réapparaît qu'en mode gestion, et seulement en
             // sidebar étendue (réduite, il n'y a pas la place pour l'œil).

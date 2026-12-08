@@ -1,0 +1,321 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { AlertCircle, Headphones, Loader2, Pause, Play, RotateCcw, RotateCw, Search, Tv, X } from 'lucide-react'
+import { api, absCoverUrl, playbackTargets, AbsBook, AbsBookSummary, Device } from '../api'
+import { useCurrentDeviceId } from '../usePersistentDevice'
+import { useModalA11y } from '../useModalA11y'
+
+// « 3 h 12 », « 47 min », et pour le lecteur « 1:02:07 ».
+const human = (s: number) => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min` }
+const clock = (s: number) => { const t = Math.max(0, Math.floor(s)); const h = Math.floor(t / 3600); const m = Math.floor((t % 3600) / 60); const sec = t % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}` }
+const SPEEDS = [1, 1.25, 1.5, 2, 0.8]
+
+function Cover({ id, title, className = '' }: { id: string; title: string; className?: string }) {
+  const [broken, setBroken] = useState(false)
+  if (broken) return <div className={`bg-zinc-800 flex items-center justify-center text-zinc-600 ${className}`}><Headphones size={28} aria-hidden /></div>
+  return <img src={absCoverUrl(id)} alt="" loading="lazy" onError={() => setBroken(true)} className={`object-cover bg-zinc-800 ${className}`} title={title} />
+}
+
+function BookTile({ b, onOpen }: { b: AbsBookSummary; onOpen: () => void }) {
+  const pct = b.progress && b.progress.duration_s > 0 ? Math.min(100, (b.progress.current_s / b.progress.duration_s) * 100) : 0
+  return (
+    <button onClick={onOpen} className="group text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
+      <div className="relative aspect-square rounded-lg overflow-hidden border border-zinc-800 group-hover:border-zinc-600 transition-colors">
+        <Cover id={b.id} title={b.title} className="w-full h-full" />
+        {b.progress?.finished && <span className="absolute top-1.5 right-1.5 text-[10px] uppercase tracking-wider bg-emerald-600 text-white rounded px-1.5 py-0.5">Fini</span>}
+        {pct > 0 && !b.progress?.finished && <div className="absolute inset-x-0 bottom-0 h-1 bg-black/60"><div className="h-full bg-amber-500" style={{ width: `${pct}%` }} /></div>}
+      </div>
+      <div className="mt-1.5 text-sm font-medium leading-snug line-clamp-2">{b.title}</div>
+      <div className="text-xs text-zinc-500 truncate">{b.author}</div>
+    </button>
+  )
+}
+
+// ── Lecteur dans la page ─────────────────────────────────────────────────────
+// Un livre peut tenir en plusieurs fichiers : le lecteur enchaîne les pistes et
+// raisonne en position globale (début de la piste + position dans la piste).
+function Player({ book, startAt, onClose, onProgress }: { book: AbsBook; startAt: number; onClose: () => void; onProgress: () => void }) {
+  const audio = useRef<HTMLAudioElement>(null)
+  const pendingSeek = useRef<number | null>(null)
+  const lastSave = useRef(0)
+  const [idx, setIdx] = useState(0)
+  const [pos, setPos] = useState(startAt)
+  const [playing, setPlaying] = useState(false)
+  const [speed, setSpeed] = useState(1)
+  const [err, setErr] = useState<string | null>(null)
+  const total = book.duration_s || book.tracks.reduce((s, t) => s + t.duration_s, 0)
+
+  const save = useCallback((at: number, finished = false) => {
+    lastSave.current = Date.now()
+    api.abs.saveProgress(book.id, at, total, finished).then(onProgress).catch(() => { /* réessayé au prochain battement */ })
+  }, [book.id, total, onProgress])
+
+  // Va à une position globale : change de piste si besoin, puis se cale dedans.
+  const seekTo = useCallback((global: number, autoplay = true) => {
+    const g = Math.max(0, Math.min(global, Math.max(0, total - 1)))
+    let i = 0
+    for (const t of book.tracks) if (g >= t.start_s) i = t.index
+    const within = g - book.tracks[i].start_s
+    setPos(g)
+    const el = audio.current
+    if (!el) return
+    if (i !== idx || !el.src) {
+      pendingSeek.current = within
+      setIdx(i)
+      el.src = book.tracks[i].url
+      el.load()
+      if (autoplay) el.play().catch(() => {})
+    } else {
+      el.currentTime = within
+      if (autoplay && el.paused) el.play().catch(() => {})
+    }
+  }, [book.tracks, idx, total])
+
+  // Démarrage : se place à la reprise et lance (le clic « Écouter » autorise la lecture).
+  useEffect(() => { seekTo(startAt); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [book.id])
+  useEffect(() => { if (audio.current) audio.current.playbackRate = speed }, [speed, idx])
+
+  // Commandes de l'écran verrouillé et des écouteurs.
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return
+    navigator.mediaSession.metadata = new MediaMetadata({ title: book.title, artist: book.author, album: book.series ?? undefined, artwork: [{ src: absCoverUrl(book.id), sizes: '400x400', type: 'image/jpeg' }] })
+    const set = (a: MediaSessionAction, h: MediaSessionActionHandler | null) => { try { navigator.mediaSession.setActionHandler(a, h) } catch { /* action non gérée */ } }
+    set('play', () => audio.current?.play())
+    set('pause', () => audio.current?.pause())
+    set('seekbackward', () => seekTo(pos - 30))
+    set('seekforward', () => seekTo(pos + 30))
+    return () => { (['play', 'pause', 'seekbackward', 'seekforward'] as MediaSessionAction[]).forEach(a => set(a, null)) }
+  }, [book, pos, seekTo])
+
+  // Dernière position enregistrée en quittant le lecteur.
+  const posRef = useRef(pos); posRef.current = pos
+  useEffect(() => () => { if (posRef.current > 5) api.abs.saveProgress(book.id, posRef.current, total).then(onProgress).catch(() => {}) }, [book.id, total, onProgress])
+
+  const track = book.tracks[idx]
+  const chapter = book.chapters.find(c => pos >= c.start_s && pos < c.end_s)
+
+  return (
+    <div className="sticky bottom-0 z-20 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-zinc-950/95 backdrop-blur border-t border-zinc-800" role="region" aria-label="Lecteur de livre audio">
+      <audio
+        ref={audio}
+        preload="auto"
+        onLoadedMetadata={e => { if (pendingSeek.current != null) { e.currentTarget.currentTime = pendingSeek.current; pendingSeek.current = null } e.currentTarget.playbackRate = speed }}
+        onTimeUpdate={e => {
+          if (pendingSeek.current != null) return
+          const g = track.start_s + e.currentTarget.currentTime
+          setPos(g)
+          if (Date.now() - lastSave.current > 15000 && !e.currentTarget.paused) save(g)
+        }}
+        onPlay={() => { setPlaying(true); setErr(null) }}
+        onPause={() => { setPlaying(false); save(posRef.current) }}
+        onEnded={() => {
+          if (idx < book.tracks.length - 1) seekTo(book.tracks[idx + 1].start_s)
+          else { setPlaying(false); save(total, true) }
+        }}
+        onError={() => { setPlaying(false); setErr('Lecture impossible : le serveur de livres audio ne répond pas, ou le lien a expiré. Rouvre le livre.') }}
+      />
+      <div className="flex items-center gap-3">
+        <Cover id={book.id} title={book.title} className="w-12 h-12 rounded shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium truncate">{book.title}</div>
+          <div className="text-xs text-zinc-500 truncate">{chapter?.title || (book.tracks.length > 1 ? track.title : book.author)}</div>
+        </div>
+        <button onClick={() => setSpeed(s => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length])} aria-label={`Vitesse ${speed} fois, changer`} className="h-11 min-w-11 px-2 text-xs font-mono text-zinc-300 hover:text-white rounded hover:bg-zinc-800">{speed}×</button>
+        <button onClick={onClose} aria-label="Fermer le lecteur" className="w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-white rounded hover:bg-zinc-800"><X size={16} /></button>
+      </div>
+      <div className="flex items-center gap-2 mt-1">
+        <button onClick={() => seekTo(pos - 30)} aria-label="Reculer de 30 secondes" className="w-11 h-11 flex items-center justify-center text-zinc-300 hover:text-white"><RotateCcw size={18} /></button>
+        <button onClick={() => { const el = audio.current; if (el) el.paused ? el.play().catch(() => {}) : el.pause() }} aria-label={playing ? 'Pause' : 'Lecture'} className="w-11 h-11 flex items-center justify-center rounded-full bg-amber-500 hover:bg-amber-400 text-black shrink-0">
+          {playing ? <Pause size={18} /> : <Play size={18} className="ml-0.5" />}
+        </button>
+        <button onClick={() => seekTo(pos + 30)} aria-label="Avancer de 30 secondes" className="w-11 h-11 flex items-center justify-center text-zinc-300 hover:text-white"><RotateCw size={18} /></button>
+        <span className="text-[11px] font-mono text-zinc-400 w-14 text-right tabular-nums">{clock(pos)}</span>
+        <input
+          type="range" min={0} max={Math.max(1, Math.floor(total))} step={1} value={Math.floor(pos)}
+          onChange={e => seekTo(Number(e.target.value), playing)}
+          aria-label="Position dans le livre" aria-valuetext={`${clock(pos)} sur ${clock(total)}`}
+          className="flex-1 min-w-0 h-11 accent-amber-500"
+        />
+        <span className="text-[11px] font-mono text-zinc-500 w-14 tabular-nums">{clock(total)}</span>
+      </div>
+      {err && <p role="alert" className="text-xs text-red-400 mt-1 flex items-start gap-1.5"><AlertCircle size={12} className="mt-0.5 shrink-0" /> {err}</p>}
+    </div>
+  )
+}
+
+// ── Fiche d'un livre ─────────────────────────────────────────────────────────
+function BookSheet({ id, device, onClose, onListen }: { id: string; device: Device | null; onClose: () => void; onListen: (b: AbsBook, at: number) => void }) {
+  const ref = useModalA11y(true, onClose)
+  const [book, setBook] = useState<AbsBook | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const [sent, setSent] = useState<{ ok: boolean; text: string } | null>(null)
+  useEffect(() => { setBook(null); setErr(null); api.abs.book(id).then(setBook).catch(e => setErr(e.message)) }, [id])
+
+  const resume = book?.progress && !book.progress.finished && book.progress.current_s > 30 ? book.progress.current_s : 0
+
+  const send = async (fromStart: boolean) => {
+    if (!book || !device) return
+    setSending(true); setSent(null)
+    try {
+      const r = await api.abs.playOn(book.id, device.id, fromStart)
+      setSent({ ok: true, text: `Envoyé sur ${device.name}${r.resumed_at_s > 30 ? `, reprise à ${clock(r.resumed_at_s)}` : ''}.` })
+    } catch (e: any) { setSent({ ok: false, text: e.message || 'Envoi impossible.' }) }
+    finally { setSending(false) }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end md:items-center justify-center">
+      <div className="absolute inset-0 bg-black/70" onClick={onClose} />
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={book?.title ?? 'Livre audio'} className="relative w-full md:max-w-2xl max-h-[90vh] overflow-y-auto bg-zinc-900 border border-zinc-800 rounded-t-xl md:rounded-xl p-5">
+        <button onClick={onClose} aria-label="Fermer" className="absolute top-2 right-2 w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-white"><X size={18} /></button>
+        {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
+        {!book && !err && <p className="text-sm text-zinc-500 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Ouverture du livre…</p>}
+        {book && (
+          <div className="space-y-4">
+            <div className="flex gap-4 pr-10">
+              <Cover id={book.id} title={book.title} className="w-28 h-28 md:w-36 md:h-36 rounded-lg shrink-0" />
+              <div className="min-w-0">
+                <h2 className="text-lg font-bold leading-snug">{book.title}</h2>
+                <p className="text-sm text-zinc-400">{book.author}</p>
+                {book.series && <p className="text-xs text-zinc-500 mt-0.5">{book.series}</p>}
+                <p className="text-xs text-zinc-500 mt-2">
+                  {human(book.duration_s)}{book.year ? ` · ${book.year}` : ''}{book.narrator ? ` · lu par ${book.narrator}` : ''}
+                </p>
+                {resume > 0 && <p className="text-xs text-amber-400 mt-1">Tu en es à {clock(resume)} ({Math.round((resume / book.duration_s) * 100)} %)</p>}
+                {book.progress?.finished && <p className="text-xs text-emerald-400 mt-1">Livre terminé</p>}
+              </div>
+            </div>
+
+            {book.tracks.length === 0 ? (
+              <p className="text-sm text-zinc-500">Ce livre n'a aucune piste audio.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <button onClick={() => onListen(book, resume)} className="flex items-center gap-2 h-11 px-4 rounded bg-amber-500 hover:bg-amber-400 text-black text-sm font-medium">
+                  <Play size={15} /> {resume > 0 ? 'Reprendre ici' : 'Écouter ici'}
+                </button>
+                {resume > 0 && (
+                  <button onClick={() => onListen(book, 0)} className="h-11 px-3 rounded border border-zinc-700 text-sm text-zinc-300 hover:text-white">Depuis le début</button>
+                )}
+                {device ? (
+                  <button onClick={() => send(false)} disabled={sending} className="flex items-center gap-2 h-11 px-4 rounded bg-zinc-800 hover:bg-zinc-700 text-sm disabled:opacity-40">
+                    {sending ? <Loader2 size={15} className="animate-spin" /> : <Tv size={15} />} Envoyer sur {device.name}
+                  </button>
+                ) : (
+                  <p className="text-xs text-zinc-500 self-center">Choisis un appareil dans la barre du bas pour écouter sur la TV.</p>
+                )}
+              </div>
+            )}
+            {sent && <p role="status" className={`text-xs ${sent.ok ? 'text-emerald-400' : 'text-red-400'}`}>{sent.text}</p>}
+            {book.description && <p className="text-sm text-zinc-400 leading-relaxed whitespace-pre-line">{book.description}</p>}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ── Catalogue ────────────────────────────────────────────────────────────────
+export default function Audiobooks() {
+  const [libraries, setLibraries] = useState<{ id: string; name: string }[] | null>(null)
+  const [library, setLibrary] = useState('')
+  const [q, setQ] = useState('')
+  const [query, setQuery] = useState('')
+  const [items, setItems] = useState<AbsBookSummary[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(0)
+  const [loading, setLoading] = useState(false)
+  const [err, setErr] = useState<{ text: string; setup: boolean } | null>(null)
+  const [recent, setRecent] = useState<AbsBookSummary[]>([])
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [playing, setPlaying] = useState<{ book: AbsBook; at: number } | null>(null)
+  const [devices, setDevices] = useState<Device[]>([])
+  const deviceId = useCurrentDeviceId()
+  const device = playbackTargets(devices).find(d => d.id === deviceId) ?? null
+
+  const explain = (e: any) => setErr({ text: e.message || 'Livres audio indisponibles.', setup: /configur/i.test(e.message || '') })
+
+  useEffect(() => {
+    api.abs.libraries().then(l => { setLibraries(l); setLibrary(l[0]?.id ?? '') }).catch(explain)
+    api.devices.list().then(setDevices).catch(() => {})
+  }, [])
+
+  const loadRecent = useCallback(() => { api.abs.continueListening().then(setRecent).catch(() => {}) }, [])
+  useEffect(() => { loadRecent() }, [loadRecent])
+
+  // Recherche déclenchée 350 ms après la dernière frappe.
+  useEffect(() => { const t = setTimeout(() => setQuery(q.trim()), 350); return () => clearTimeout(t) }, [q])
+
+  useEffect(() => {
+    if (!library) return
+    let stale = false
+    setLoading(true)
+    api.abs.items(library, query, 0)
+      .then(r => { if (stale) return; setItems(r.items); setTotal(r.total); setPage(0); setErr(null) })
+      .catch(e => { if (!stale) explain(e) })
+      .finally(() => { if (!stale) setLoading(false) })
+    return () => { stale = true }
+  }, [library, query])
+
+  const more = async () => {
+    setLoading(true)
+    try { const r = await api.abs.items(library, query, page + 1); setItems(prev => [...prev, ...r.items]); setPage(r.page) }
+    catch (e) { explain(e) }
+    finally { setLoading(false) }
+  }
+
+  return (
+    <div className="p-4 md:p-6 space-y-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><Headphones size={22} className="text-amber-400" /> Livres audio</h1>
+        {libraries && libraries.length > 1 && (
+          <select value={library} onChange={e => setLibrary(e.target.value)} aria-label="Bibliothèque" className="h-11 bg-zinc-800 border border-zinc-700 rounded px-3 text-sm">
+            {libraries.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        )}
+        <label className="relative flex-1 min-w-[12rem] max-w-md ml-auto">
+          <span className="sr-only">Chercher un livre ou un auteur</span>
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" aria-hidden />
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Chercher un livre ou un auteur" className="w-full h-11 bg-zinc-800 border border-zinc-700 rounded pl-9 pr-3 text-sm focus:outline-none focus:border-zinc-500" />
+        </label>
+      </div>
+
+      {err && (
+        <div role="alert" className="text-sm rounded px-3 py-2 bg-zinc-900 border border-zinc-800 text-zinc-300 flex flex-wrap items-center gap-2">
+          <AlertCircle size={14} className="text-amber-400 shrink-0" /> {err.text}
+          {err.setup && <Link to="/admin/modules" className="text-amber-400 hover:underline">Ouvrir Admin &gt; Modules</Link>}
+        </div>
+      )}
+
+      {!query && recent.length > 0 && (
+        <section aria-labelledby="abs-recent" className="space-y-2">
+          <h2 id="abs-recent" className="text-xs uppercase tracking-wider text-zinc-500">Reprendre</h2>
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8 gap-3">
+            {recent.map(b => <BookTile key={b.id} b={b} onOpen={() => setOpenId(b.id)} />)}
+          </div>
+        </section>
+      )}
+
+      <section aria-labelledby="abs-all" className="space-y-2">
+        <h2 id="abs-all" className="text-xs uppercase tracking-wider text-zinc-500">
+          {query ? `Résultats pour « ${query} »` : 'Tous les livres'}{total > 0 ? ` · ${total}` : ''}
+        </h2>
+        {loading && items.length === 0 && <p className="text-sm text-zinc-500 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Chargement…</p>}
+        {!loading && !err && libraries && items.length === 0 && (
+          <p className="text-sm text-zinc-500">{query ? 'Aucun livre ne correspond. Essaie un autre mot du titre ou le nom de l\'auteur.' : libraries.length === 0 ? 'Aucune bibliothèque de livres sur ce serveur.' : 'Cette bibliothèque est vide.'}</p>
+        )}
+        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8 gap-3">
+          {items.map(b => <BookTile key={b.id} b={b} onOpen={() => setOpenId(b.id)} />)}
+        </div>
+        {!query && items.length < total && (
+          <button onClick={more} disabled={loading} className="h-11 px-4 rounded bg-zinc-800 hover:bg-zinc-700 text-sm disabled:opacity-40 flex items-center gap-2">
+            {loading && <Loader2 size={14} className="animate-spin" />} Voir plus
+          </button>
+        )}
+      </section>
+
+      {openId && <BookSheet id={openId} device={device} onClose={() => setOpenId(null)} onListen={(book, at) => { setPlaying({ book, at }); setOpenId(null) }} />}
+      {playing && <Player key={playing.book.id + ':' + playing.at} book={playing.book} startAt={playing.at} onClose={() => { setPlaying(null); loadRecent() }} onProgress={loadRecent} />}
+    </div>
+  )
+}

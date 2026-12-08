@@ -10,6 +10,8 @@ import Dashboard from './pages/Dashboard'
 import Devices from './pages/Devices'
 import History from './pages/History'
 import Settings from './pages/Settings'
+import AdminModules from './pages/AdminModules'
+import Audiobooks from './pages/Audiobooks'
 import Plex from './pages/Plex'
 import Iptv from './pages/Iptv'
 import Discover from './pages/Discover'
@@ -48,6 +50,7 @@ export default function App() {
         <Route path="catalog/discover" element={<Discover />} />
         <Route path="catalog/launchbox" element={<Launchbox />} />
         <Route path="catalog/games" element={<Games />} />
+        <Route path="catalog/audiobookshelf" element={<Audiobooks />} />
         <Route path="playlists" element={<Playlists />} />
         <Route path="playlists/import" element={<ImportPlaylist />} />
         <Route path="playlists/:id" element={<PlaylistDetail />} />
@@ -59,6 +62,7 @@ export default function App() {
           <Route index element={<Dashboard />} />
           <Route path="profiles" element={<Profiles />} />
           <Route path="devices" element={<Devices />} />
+          <Route path="modules" element={<AdminModules />} />
           <Route path="credentials" element={<Credentials />} />
           <Route path="iptv-categories" element={<IptvCategories />} />
           <Route path="llm" element={<AdminLlm />} />

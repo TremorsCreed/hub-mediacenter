@@ -1,11 +1,12 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import { LayoutDashboard, Users, Tv, KeyRound, Settings as SettingsIcon, Lock, ListFilter, Brain } from 'lucide-react'
+import { LayoutDashboard, Users, Tv, KeyRound, Settings as SettingsIcon, Lock, ListFilter, Brain, Puzzle } from 'lucide-react'
 import { useUser } from '../UserContext'
 
 const adminNav = [
   { to: '/admin', label: 'Vue d\'ensemble', icon: LayoutDashboard, end: true },
   { to: '/admin/profiles', label: 'Profils', icon: Users, end: false },
   { to: '/admin/devices', label: 'Appareils', icon: Tv, end: false },
+  { to: '/admin/modules', label: 'Modules', icon: Puzzle, end: false },
   { to: '/admin/credentials', label: 'Identifiants', icon: KeyRound, end: false },
   { to: '/admin/iptv-categories', label: 'Contrôle parental IPTV', icon: ListFilter, end: false },
   { to: '/admin/llm', label: 'IA', icon: Brain, end: false },

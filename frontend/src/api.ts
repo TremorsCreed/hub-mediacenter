@@ -32,7 +32,27 @@ function authHeaders(json = false): Record<string, string> {
 
 // Catalogues affichables dans la navigation. Garder en phase avec KeySchema
 // côté backend (routes/catalogs.ts) : une clé inconnue y est refusée.
-export type CatalogKey = 'discover' | 'iptv' | 'plex' | 'launchbox' | 'games'
+// Identifiant d'un module du registre (backend/src/modules/registry.ts).
+export type CatalogKey = string
+
+// ── Modules ──────────────────────────────────────────────────────────────────
+export interface HubModule { id: string; label: string; family: string; icon: string; route: string; legacy: boolean; available: boolean | null }
+export interface ModuleField { key: string; label: string; type: 'url' | 'text' | 'secret'; placeholder?: string; help?: string; required?: boolean }
+export interface AdminModule {
+  id: string; label: string; description: string; family: string; icon: string; route: string
+  legacy: boolean; settings_link: string | null; fields: ModuleField[]
+  enabled: boolean | null; configured: boolean | null; config: Record<string, string | boolean>; testable: boolean
+}
+
+// ── Livres audio (module Audiobookshelf) ─────────────────────────────────────
+export interface AbsProgress { current_s: number; duration_s: number; finished: boolean; updated_at: number }
+export interface AbsBookSummary { id: string; title: string; author: string; series: string | null; duration_s: number; progress: AbsProgress | null }
+export interface AbsTrack { index: number; start_s: number; duration_s: number; title: string; url: string }
+export interface AbsBook extends AbsBookSummary {
+  narrator: string; description: string; year: string | null
+  tracks: AbsTrack[]; chapters: { start_s: number; end_s: number; title: string }[]
+}
+export const absCoverUrl = (id: string) => `/api/audiobookshelf/cover/${encodeURIComponent(id)}`
 
 // Événement local diffusé quand la liste des catalogues masqués change, pour que
 // la sidebar et le dashboard se resynchronisent sans recharger la page.
@@ -961,6 +981,25 @@ export const api = {
     play: (b: { device_id: string; rom_id: number; mode?: 'host' }) => gsend<{ req: string }>('POST', '/games/play', b),
     request: (req: string) => gget<GameRequest>(`/games/requests/${encodeURIComponent(req)}`),
     quit: (deviceId: string) => gsend<{ ok: boolean }>('POST', '/frontstation/quit', { device_id: deviceId }),
+  },
+  modules: {
+    list: () => get<HubModule[]>('/modules'),
+    admin: () => get<AdminModule[]>('/modules/admin'),
+    test: (id: string, input: Record<string, string>) => post<{ ok: boolean; detail: string }>(`/modules/${id}/test`, input),
+    save: (id: string, input: Record<string, string>) => put<{ ok: boolean; enabled: boolean }>(`/modules/${id}/config`, input),
+    setEnabled: (id: string, enabled: boolean) => put<{ ok: boolean }>(`/modules/${id}/enabled`, { enabled }),
+    reset: (id: string) => del<{ ok: boolean }>(`/modules/${id}/config`),
+  },
+  abs: {
+    libraries: () => get<{ id: string; name: string }[]>('/audiobookshelf/libraries'),
+    items: (library: string, q = '', page = 0) =>
+      get<{ total: number; page: number; limit: number; items: AbsBookSummary[] }>(`/audiobookshelf/items?library=${encodeURIComponent(library)}&q=${encodeURIComponent(q)}&page=${page}`),
+    continueListening: () => get<AbsBookSummary[]>('/audiobookshelf/continue'),
+    book: (id: string) => get<AbsBook>(`/audiobookshelf/items/${encodeURIComponent(id)}`),
+    saveProgress: (id: string, current_s: number, duration_s: number, finished = false) =>
+      put<{ ok: boolean; finished: boolean; synced: boolean }>(`/audiobookshelf/progress/${encodeURIComponent(id)}`, { current_s, duration_s, finished }),
+    playOn: (id: string, device_id: string, from_start = false) =>
+      post<{ ok: boolean; title: string; resumed_at_s: number; tracks: number }>(`/audiobookshelf/items/${encodeURIComponent(id)}/play`, { device_id, from_start }),
   },
   admin: {
     health: () => get<AdminHealth>('/admin/health'),

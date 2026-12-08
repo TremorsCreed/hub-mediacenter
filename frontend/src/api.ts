@@ -143,7 +143,6 @@ export interface TraktAccount {
 }
 export interface TraktStatus {
   app_configured: boolean
-  app_users?: number[]
   accounts: TraktAccount[]
 }
 export interface TraktDeviceStart {
@@ -343,7 +342,7 @@ export interface DeviceConfig {
 export interface Credential {
   id: number
   name: string
-  type: 'xtream' | 'spotify_app'
+  type: 'xtream' | 'spotify_app' | 'trakt_app'
   data: Record<string, any>
   created_at: number
   updated_at: number
@@ -1006,8 +1005,6 @@ export const api = {
     auth: {
       status: () => get<TraktStatus>('/trakt/auth/status'),
       deviceStart: (userId: number) => post<TraktDeviceStart>(`/trakt/auth/device/start?user_id=${userId}`, {}),
-      app: (userId: number) => get<{ configured: boolean; client_id_hint: string | null }>(`/trakt/auth/app/${userId}`),
-      saveApp: (userId: number, keys: { client_id: string; client_secret: string }) => put<{ ok: boolean }>(`/trakt/auth/app/${userId}`, keys),
       devicePoll: (device_code: string) => post<{ status: 'pending' | 'linked' | 'expired' | 'denied' | 'error'; reason?: string; profile?: { username: string; name: string; image?: string } }>('/trakt/auth/device/poll', { device_code }),
       unlink: (userId: number) => del<{ ok: boolean }>(`/trakt/auth/unlink/${userId}`),
     },

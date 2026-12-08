@@ -285,7 +285,7 @@ export default function Profiles() {
           <Clapperboard size={14} className="text-red-400" /> Trakt
         </h2>
         <p className="text-[11px] text-zinc-600">
-          Lie ton compte Trakt sur ton profil ci-dessus (icône <Clapperboard size={11} className="inline text-red-400" />) pour le suivi automatique « vu », le prochain épisode et la publication de listes. Chaque profil utilise sa propre app Trakt : la fenêtre de liaison demande ses clés (Client ID et Client Secret) la première fois.
+          Lie ton compte Trakt sur ton profil ci-dessus (icône <Clapperboard size={11} className="inline text-red-400" />) pour le suivi automatique « vu », le prochain épisode et la publication de listes. Il suffit d'un compte Trakt : la fenêtre affiche un code à valider sur trakt.tv/activate. L'app Trakt du Hub se configure une seule fois dans Admin, Credentials.
         </p>
       </div>
 

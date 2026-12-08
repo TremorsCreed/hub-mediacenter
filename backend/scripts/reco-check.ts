@@ -55,17 +55,17 @@ async function main() {
 
   for (const fam of FAMILIES) {
     const list = res.rows[fam]
-    console.log(`\n-- ${fam} (${list.length})`)
+    console.log(`\n# ${fam} (${list.length})`)
     for (const c of list.slice(0, 10)) {
       console.log(`   ${c.score.toFixed(2).padStart(7)}  ${c.title.slice(0, 38).padEnd(38)}  ${c.why.slice(0, 60)}  ${c.extra}`)
     }
   }
 
-  console.log('\n-- À la une (jour de référence)')
+  console.log('\n# À la une (jour de référence)')
   for (const c of pickFeatured(res.rows, res.date)) console.log(`   [${c.family}] ${c.title}`)
 
   // Comparaison avec le prototype : ensembles d'identifiants TMDB par famille.
-  console.log('\n== Comparaison avec reco_A.json')
+  console.log('\n# Comparaison avec reco_A.json')
   const ids = (xs: any[]) => xs.map(x => Number(x.tmdb_id))
   for (const fam of FAMILIES as FamilyId[]) {
     const a = ids(expected.familles[fam] ?? [])

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { api, Device, PlexItem, PlexOnDeckItem, PlexSection, PlexShowDetail, UpNextItem, playbackTargets } from '../api'
 import { usePersistentDevice } from '../usePersistentDevice'
 import { usePersistedState } from '../usePersistedState'
@@ -309,6 +310,17 @@ export default function Plex() {
       setTimeout(() => setToast(null), 3500)
     }
   }
+
+  // Ouverture directe d'une série depuis une autre page (« Regarder » dans Pour toi) :
+  // l'identifiant arrive dans l'état de navigation, consommé une seule fois.
+  const location = useLocation()
+  const navigate = useNavigate()
+  useEffect(() => {
+    const st = location.state as { openShow?: { ratingKey: string; title: string } } | null
+    if (!st?.openShow) return
+    openShow({ ratingKey: st.openShow.ratingKey, title: st.openShow.title, type: 'show' })
+    navigate(location.pathname, { replace: true, state: null })
+  }, [location.state])
 
   const toggleSeason = (n: number) =>
     setOpenSeasons(prev => { const s = new Set(prev); s.has(n) ? s.delete(n) : s.add(n); return s })

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, gameCoverUrl, GameApiError, type GameRom, Device, Favorite, ProgressItem, PlexOnDeckItem, DashboardPrefs, AppsPrefs, TraktDiscover, TraktDiscoverItem, CompanionInboxItem, Playlist, PlaylistItem, playbackTargets, CATALOGS_CHANGED, type CatalogKey } from '../api'
 import CompanionFicheCard from '../components/CompanionFicheCard'
@@ -10,16 +10,24 @@ import { useUser, initials } from '../UserContext'
 import { useFavorites } from '../FavoritesContext'
 import { useCurrent } from '../CurrentContext'
 import Toast from '../components/Toast'
+import { Rail, RailLoading } from '../components/Rail'
+import { RecoDetail, RecoPosterCard, RecoUndoBar } from '../components/RecoCards'
+import { FAMILY_META, recoTopMix, useReco, useRecoWatch } from '../lib/reco'
+import type { RecoCard, RecoFamily, RecoVerdict } from '../api'
 import {
   Heart, Play, Loader2, Tv, Film, Gamepad2, MonitorPlay, Radio, Compass, ListMusic,
-  RotateCcw, Settings2, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, X, Youtube, Bookmark, TrendingUp, Dices, LayoutGrid, Eye, EyeOff,
+  RotateCcw, Settings2, ArrowUp, ArrowDown, X, Youtube, Bookmark, TrendingUp, Dices, LayoutGrid, Eye, EyeOff, WandSparkles, ArrowRight,
 } from 'lucide-react'
 
 // ── Rangées disponibles + ordre par défaut ───────────────────────────────────
-type RailId = 'current' | 'resume' | 'games' | 'apps' | 'favorites' | 'default_playlist' | 'ondeck' | 'quick'
+type RailId = 'current' | 'resume' | 'reco_top' | 'reco_suite' | 'reco_series' | 'reco_films' | 'games' | 'apps' | 'favorites' | 'default_playlist' | 'ondeck' | 'quick'
 const RAIL_META: Record<RailId, { label: string }> = {
   current: { label: 'En cours' },
   resume: { label: 'Reprendre' },
+  reco_top: { label: 'Pour toi' },
+  reco_suite: { label: 'La suite est sortie' },
+  reco_series: { label: 'Séries pour toi' },
+  reco_films: { label: 'Films pour toi' },
   games: { label: 'Reprendre une partie' },
   apps: { label: 'Applications' },
   favorites: { label: 'Mes favoris' },
@@ -28,7 +36,11 @@ const RAIL_META: Record<RailId, { label: string }> = {
   quick: { label: 'Accès rapide' },
 }
 const DEFAULT_RAILS: { id: RailId; on: boolean }[] = [
-  { id: 'current', on: true }, { id: 'resume', on: true }, { id: 'games', on: true }, { id: 'apps', on: true }, { id: 'favorites', on: true }, { id: 'default_playlist', on: true }, { id: 'ondeck', on: true }, { id: 'quick', on: true },
+  { id: 'current', on: true }, { id: 'resume', on: true },
+  // Suggestions « Pour toi » : le mélange court est actif par défaut, les rangées par
+  // famille sont proposées dans la personnalisation.
+  { id: 'reco_top', on: true }, { id: 'reco_suite', on: false }, { id: 'reco_series', on: false }, { id: 'reco_films', on: false },
+  { id: 'games', on: true }, { id: 'apps', on: true }, { id: 'favorites', on: true }, { id: 'default_playlist', on: true }, { id: 'ondeck', on: true }, { id: 'quick', on: true },
 ]
 
 const KIND_LABEL: Record<string, string> = { series: 'Série', show: 'Série', playlist: 'Playlist', movie: 'Film', vod: 'Film' }
@@ -45,6 +57,7 @@ function normalizeRails(prefs: DashboardPrefs | null | undefined): { id: RailId;
   const stored = (prefs?.rails ?? []).filter(r => valid.has(r.id)) as { id: RailId; on: boolean }[]
   const seen = new Set(stored.map(r => r.id))
   const out = stored.length ? stored : [...DEFAULT_RAILS]
+  const added = new Set<RailId>(stored.length ? DEFAULT_RAILS.filter(d => !seen.has(d.id)).map(d => d.id) : DEFAULT_RAILS.map(d => d.id))
   // « Reprendre » (lecture en cours) est prioritaire : toujours en tête de l'Accueil.
   const ri = out.findIndex(r => r.id === 'resume')
   if (ri > 0) { const [r] = out.splice(ri, 1); out.unshift(r) }
@@ -56,8 +69,18 @@ function normalizeRails(prefs: DashboardPrefs | null | undefined): { id: RailId;
     const prevIdx = i > 0 ? out.findIndex(r => r.id === DEFAULT_RAILS[i - 1].id) : -1
     out.splice(prevIdx + 1, 0, d)
   })
+  // « Pour toi » arrive juste après « Reprendre » quand le profil la découvre (nouveau
+  // profil ou rangée ajoutée depuis) ; ensuite, l'ordre choisi par le profil prime.
+  if (added.has('reco_top')) {
+    const ti = out.findIndex(r => r.id === 'reco_top')
+    const [t] = out.splice(ti, 1)
+    out.splice(out.findIndex(r => r.id === 'resume') + 1, 0, t)
+  }
   return out
 }
+
+// Rangées de suggestions de l'accueil et famille affichée par chacune.
+const RECO_RAIL_FAMILY: Partial<Record<RailId, RecoFamily>> = { reco_suite: 'suite', reco_series: 'series', reco_films: 'films' }
 
 function fmt(ms: number): string {
   if (!isFinite(ms) || ms < 0) ms = 0
@@ -169,51 +192,6 @@ function appLabel(meta: Map<string, AppMeta>, pkg?: string): string {
   return meta.get(pkg)?.label || PKG_LABEL[pkg] || appName(meta, pkg, pkg)
 }
 
-// Conteneur de rangée scrollable horizontalement (flèches au desktop).
-function Rail({ icon: Icon, title, count, headerExtra, children }: { icon: typeof Tv; title: string; count?: number; headerExtra?: ReactNode; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const scroll = (dir: number) => ref.current?.scrollBy({ left: dir * ref.current.clientWidth * 0.8, behavior: 'smooth' })
-  return (
-    <section>
-      <div className="flex items-center gap-2 mb-3">
-        <Icon size={15} className="text-amber-400" />
-        <h2 className="text-sm font-medium uppercase tracking-widest text-zinc-400">{title}</h2>
-        {count != null && <span className="text-xs text-zinc-600">{count}</span>}
-        <div className="ml-auto flex items-center gap-1">
-          {headerExtra}
-          <div className="hidden sm:flex gap-1">
-            <button onClick={() => scroll(-1)} aria-label="Précédent"
-              className="inline-flex items-center justify-center w-8 h-8 rounded-full text-zinc-500 hover:text-white hover:bg-zinc-800 transition-colors">
-              <ChevronLeft size={16} />
-            </button>
-            <button onClick={() => scroll(1)} aria-label="Suivant"
-              className="inline-flex items-center justify-center w-8 h-8 rounded-full text-zinc-500 hover:text-white hover:bg-zinc-800 transition-colors">
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        </div>
-      </div>
-      <div ref={ref} className="flex gap-3 overflow-x-auto scrollbar-thin snap-x py-2 -mx-1 px-1">
-        {children}
-      </div>
-    </section>
-  )
-}
-
-// Placeholder de chargement d'une rangée : quelques vignettes grisées + spinner,
-// affiché tant que le module charge (au lieu d'un trou ou d'un flash).
-function RailLoading({ wide }: { wide?: boolean }) {
-  return (
-    <>
-      {Array.from({ length: 4 }).map((_, i) => (
-        <div key={i} className={`relative ${wide ? 'w-60 aspect-video' : 'w-32 aspect-[2/3]'} shrink-0 rounded-lg bg-zinc-900 border border-zinc-800 overflow-hidden animate-pulse`}>
-          {i === 0 && <div className="absolute inset-0 flex items-center justify-center"><Loader2 size={20} className="animate-spin text-amber-400/70" /></div>}
-        </div>
-      ))}
-    </>
-  )
-}
-
 export default function UserDashboard() {
   const appMeta = useAppMeta()
   const { currentUser, adminUnlocked } = useUser()
@@ -275,6 +253,23 @@ export default function UserDashboard() {
   }, [currentUser])
 
   const flash = (msg: string, ok: boolean) => { setToast({ msg, ok }); setTimeout(() => setToast(null), 3000) }
+
+  // Suggestions « Pour toi » : chargées seulement si une de leurs rangées est affichée
+  // (sinon aucun calcul n'est déclenché pour ce profil).
+  const recoEnabled = rails.some(r => r.on && (r.id === 'reco_top' || !!RECO_RAIL_FAMILY[r.id]))
+  const reco = useReco(recoEnabled)
+  const [recoOpen, setRecoOpen] = useState<RecoCard | null>(null)
+  const [recoWatching, setRecoWatching] = useState(false)
+  const recoWatch = useRecoWatch(flash)
+  const onRecoWatch = async (card: RecoCard) => {
+    setRecoWatching(true)
+    try { await recoWatch(card) } finally { setRecoWatching(false) }
+    if (card.kind === 'movie') setRecoOpen(null)
+  }
+  const onRecoFeedback = async (card: RecoCard, verdict: RecoVerdict) => {
+    setRecoOpen(null)
+    try { await reco.sendFeedback(card, verdict) } catch (e) { flash(`Échec : ${(e as Error).message}`, false) }
+  }
 
   // Découverte Trakt (tendances).
   useEffect(() => {
@@ -638,6 +633,31 @@ export default function UserDashboard() {
             </Rail>
           )
         }
+        if (id === 'reco_top' || RECO_RAIL_FAMILY[id]) {
+          // Vide ou premier calcul en cours : la rangée ne s'affiche pas du tout.
+          const fam = RECO_RAIL_FAMILY[id]
+          const cards = fam ? (reco.data?.rows?.[fam] ?? []).slice(0, 20) : recoTopMix(reco.data, 10)
+          if (!cards.length) return null
+          const seeAll = (
+            <button onClick={() => navigate('/pour-toi')}
+              className="inline-flex items-center gap-1 px-3 h-11 md:h-8 rounded-full bg-amber-500/15 text-amber-300 text-xs font-semibold hover:bg-amber-500/25 transition-colors">
+              Tout voir <ArrowRight size={13} aria-hidden />
+            </button>
+          )
+          return (
+            <Rail key={id} icon={fam ? FAMILY_META[fam].icon : WandSparkles} title={RAIL_META[id].label}
+              count={fam ? cards.length : undefined} headerExtra={seeAll}>
+              {cards.map(c => <RecoPosterCard key={`${c.kind}:${c.tmdb_id}`} card={c} onOpen={setRecoOpen} />)}
+              {!fam && (
+                <button onClick={() => navigate('/pour-toi')}
+                  className="hover-pop shrink-0 w-32 md:w-36 aspect-[2/3] snap-start rounded-lg border border-dashed border-zinc-700 hover:border-amber-500/60 text-zinc-500 hover:text-amber-400 flex flex-col items-center justify-center gap-2 transition-colors self-start">
+                  <WandSparkles size={22} aria-hidden />
+                  <span className="text-xs font-medium">Tout voir</span>
+                </button>
+              )}
+            </Rail>
+          )
+        }
         if (id === 'games') {
           // Jeux RomM du profil (FrontStation). Masquée si le catalogue Jeux est caché ou
           // si rien n'a été joué ce mois.
@@ -965,6 +985,13 @@ export default function UserDashboard() {
           onDecided={() => setFicheItem(null)}
         />
       )}
+
+      {/* Fiche d'une suggestion « Pour toi » */}
+      {recoOpen && (
+        <RecoDetail card={recoOpen} busy={recoWatching} onClose={() => setRecoOpen(null)}
+          onWatch={onRecoWatch} onFeedback={onRecoFeedback} />
+      )}
+      {reco.undo && <RecoUndoBar undo={reco.undo} onUndo={reco.undoFeedback} />}
 
       {toast && <Toast msg={toast.msg} ok={toast.ok} />}
     </div>

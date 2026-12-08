@@ -827,6 +827,39 @@ async function gjson<T>(r: Response): Promise<T> {
   return j as T
 }
 
+// ── Suggestions « Pour toi » (/api/reco) ──
+export type RecoFamily = 'suite' | 'coupee' | 'series' | 'films' | 'seconde_chance'
+export interface RecoCard {
+  tmdb_id: number
+  kind: 'tv' | 'movie'
+  title: string
+  year: string
+  poster: string | null
+  backdrop: string | null
+  genres: string[]
+  vote: number
+  overview: string
+  /** Raison de la suggestion, en français. */
+  why: string
+  extra: string
+  /** Présent dans Jellyfin (sinon « à ajouter »). */
+  available: boolean
+  jellyfin_id: string | null
+  score: number
+  /** Famille d'origine (cartes « à la une »). */
+  family?: RecoFamily
+}
+export type RecoStatus = 'ready' | 'computing' | 'empty' | 'error'
+export interface RecoResponse {
+  status: RecoStatus
+  computed_at: number | null
+  error: string | null
+  featured: RecoCard[]
+  rows: Record<RecoFamily, RecoCard[]> | null
+  stats: { lectures: number; series: number; films: number } | null
+}
+export type RecoVerdict = 'no' | 'seen'
+
 async function extractError(r: Response): Promise<Error> {
   const text = await r.text()
   try {
@@ -1170,5 +1203,15 @@ export const api = {
     hidden: () => get<{ hidden: CatalogKey[] }>('/catalogs/hidden'),
     setHidden: (hidden: CatalogKey[]) =>
       put<{ ok: boolean; hidden: CatalogKey[] }>('/catalogs/hidden', { hidden }),
+  },
+  // Suggestions « Pour toi » du profil actif. Le calcul tourne en fond côté backend :
+  // get() renvoie le dernier résultat et le statut (computing tant qu'un calcul tourne).
+  reco: {
+    get: () => get<RecoResponse>('/reco'),
+    refresh: () => post<{ ok: boolean; status: RecoStatus; error?: string }>('/reco/refresh', {}),
+    feedback: (kind: RecoCard['kind'], tmdb_id: number, verdict: RecoVerdict) =>
+      post<{ ok: boolean; removed: number }>('/reco/feedback', { kind, tmdb_id, verdict }),
+    undoFeedback: (kind: RecoCard['kind'], tmdb_id: number) =>
+      del<{ ok: boolean; restored: number }>(`/reco/feedback?kind=${kind}&tmdb_id=${tmdb_id}`),
   },
 }

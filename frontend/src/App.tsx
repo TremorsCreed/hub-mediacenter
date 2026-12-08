@@ -5,6 +5,7 @@ import AdminSection from './components/AdminSection'
 import AdminGate from './components/AdminGate'
 import ProfileSelect from './pages/ProfileSelect'
 import UserDashboard from './pages/UserDashboard'
+import ForYou from './pages/ForYou'
 import Dashboard from './pages/Dashboard'
 import Devices from './pages/Devices'
 import History from './pages/History'
@@ -40,6 +41,7 @@ export default function App() {
       <Route element={<Layout />}>
         {/* Espace membre */}
         <Route index element={<UserDashboard />} />
+        <Route path="pour-toi" element={<ForYou />} />
         <Route path="catalog" element={<Navigate to="/catalog/iptv" replace />} />
         <Route path="catalog/plex" element={<Plex />} />
         <Route path="catalog/iptv" element={<Iptv />} />

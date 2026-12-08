@@ -141,6 +141,11 @@ body {
   from { transform: translateX(100%); }
   to { transform: translateX(0); }
 }
+/* Panneau du bas (fiche « Pour toi » sur mobile). */
+@keyframes slidein-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
 
 /* Anneau « hold-to-drag » : se remplit de 0 à la circonférence (2π·16 ≈ 100.53) */
 @keyframes holdFill {

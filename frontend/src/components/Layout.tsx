@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { Library, History, Film, Radio, Compass, Gamepad2, Joystick, ChevronLeft, ChevronRight, ShieldCheck, Home, ListVideo, Sparkles, Menu, Eye, EyeOff } from 'lucide-react'
+import { Library, History, Film, Radio, Compass, Gamepad2, Joystick, ChevronLeft, ChevronRight, ShieldCheck, Home, ListVideo, Sparkles, WandSparkles, Menu, Eye, EyeOff } from 'lucide-react'
 import { api, CATALOGS_CHANGED, type CatalogKey } from '../api'
 import { useUser, initials } from '../UserContext'
 import { usePersistedState } from '../usePersistedState'
@@ -174,6 +174,11 @@ export default function Layout() {
           <NavLink to="/" end title={showCollapsed ? 'Accueil' : undefined} className={linkClass}>
             <Home size={15} strokeWidth={1.8} />
             {!showCollapsed && 'Accueil'}
+          </NavLink>
+
+          <NavLink to="/pour-toi" title={showCollapsed ? 'Pour toi' : undefined} className={linkClass}>
+            <WandSparkles size={15} strokeWidth={1.8} />
+            {!showCollapsed && 'Pour toi'}
           </NavLink>
 
           {showCollapsed

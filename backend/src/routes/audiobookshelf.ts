@@ -362,7 +362,14 @@ router.post('/items/:id/echo', async (req, res) => {
     const book = await loadBook(cfg, req.params.id)
     // Titre tel qu'on le dirait : sans parenthèses, sous-titre ni ponctuation.
     const spoken = book.title.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/ [-:–] /)[0].replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim()
-    const phrase = `demande à ${ha.skill_name} de lire ${spoken || book.title}`
+    // La skill a un compte par personne : on lui dit pour qui (prénom du profil du Hub).
+    // Un prénom qu'elle ne connaît pas ne gêne pas, elle demandera sur l'enceinte.
+    let who = ''
+    if (uid(req) != null) {
+      const { rows } = await db.execute({ sql: 'SELECT name FROM users WHERE id = ?', args: [uid(req)] })
+      who = String((rows[0] as any)?.name ?? '').replace(/[^\p{L}' -]+/gu, ' ').trim()
+    }
+    const phrase = `demande à ${ha.skill_name} de lire ${spoken || book.title}${who ? ` pour ${who}` : ''}`
     await haSay(ha, entity, phrase)
     console.log(`[abs] « ${phrase} » envoyé à ${player.name}`)
     res.json({ ok: true, device: player.name, phrase })

@@ -36,6 +36,7 @@ import gamesRouter from './routes/games'
 import frontstationRouter from './routes/frontstation'
 import recoRouter from './routes/reco'
 import adminRouter from './routes/admin'
+import { startJellyfinNow } from './jellyfinNow'
 import { attachUser, requireAdmin, restoreAdminSessions } from './auth'
 import { preloadAll as preloadIptvVod, hydrate as hydrateIptvCache, loadRefreshSetting as loadIptvRefreshSetting } from './iptvVodCache'
 import { backfillWorks } from './migrations/backfillWorks'
@@ -116,6 +117,7 @@ async function start() {
   backfillWorks().catch(() => {})
   startReminderChecker()
   startScrobbler()
+  startJellyfinNow()
   const server = http.createServer(app)
   setupWebSocket(server)
   server.listen(PORT, () => {

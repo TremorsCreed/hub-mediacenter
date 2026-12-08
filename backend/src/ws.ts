@@ -408,7 +408,7 @@ async function pauseOverlay(deviceId: string, prev: MediaState | undefined, cur:
 // (catalog_id + champs de relecture déjà posés par /play) depuis playback_state, et on
 // ne met à jour QUE la position/durée sur conflit — sans écraser plex_id/iptv_*/external_*
 // (sinon une session détectée hors Hub effacerait les infos de relecture).
-async function persistProgress(deviceId: string, m: MediaState): Promise<void> {
+export async function persistProgress(deviceId: string, m: MediaState): Promise<void> {
   if (!m.seekable || m.duration <= 0) return
   if (m.state !== 'playing' && m.state !== 'paused') return
   const now = Date.now()

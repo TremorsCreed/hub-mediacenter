@@ -9,7 +9,7 @@ const adminNav = [
   { to: '/admin/credentials', label: 'Identifiants', icon: KeyRound, end: false },
   { to: '/admin/iptv-categories', label: 'Contrôle parental IPTV', icon: ListFilter, end: false },
   { to: '/admin/llm', label: 'IA', icon: Brain, end: false },
-  { to: '/admin/settings', label: 'Réglages', icon: SettingsIcon, end: false },
+  { to: '/admin/settings', label: 'Système', icon: SettingsIcon, end: false },
 ]
 
 // Layout immersif de la section Admin : sidebar latérale + contenu scrollable.

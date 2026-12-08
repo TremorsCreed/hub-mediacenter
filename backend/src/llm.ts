@@ -38,12 +38,12 @@ export function normalizeProvider(p: string): LlmProvider | null {
 // Modèle par défaut par fournisseur (utilisé si non renseigné à la connexion).
 // Tâches d'extraction = peu coûteuses, on vise des modèles légers.
 export const DEFAULT_MODELS: Record<LlmProvider, string> = {
-  claude: 'claude-haiku-4-5-20251001',
-  openai: 'gpt-4o-mini',
+  claude: 'claude-haiku-5-5',
+  openai: 'gpt-6-luna',
   // Routeur automatique d'OpenRouter vers un modele gratuit disponible : evite de
   // tomber en 404 quand un modele quitte le catalogue (ce qui arrive souvent).
   openrouter: 'openrouter/free',
-  gemini: 'gemini-2.0-flash',
+  gemini: 'gemini-3.5-flash-lite',
   ollama: 'llama3.1',
 }
 
@@ -160,6 +160,16 @@ export async function fetchProviderQuota(cfg: ProviderConfig): Promise<ProviderQ
   }
 }
 
+// Fournisseur de secours : essayé par callLLM quand l'actif échoue (quota épuisé,
+// passerelle injoignable). Colonne ajoutée à la volée, absente des anciennes bases.
+export async function getFallbackProvider(): Promise<LlmProvider | null> {
+  try {
+    const { rows } = await db.execute('SELECT fallback_provider FROM llm_settings WHERE id = 1')
+    const v = rows.length ? (rows[0] as any).fallback_provider : null
+    return v && isLlmProvider(v) ? v : null
+  } catch { return null }
+}
+
 interface CallOpts { system?: string; maxTokens?: number; timeoutMs?: number }
 
 // Appel bas niveau d'un fournisseur donné avec une config explicite. Lève en cas
@@ -267,21 +277,29 @@ export async function callProvider(
   return data?.message?.content ?? ''
 }
 
-// Point d'entrée pour le reste du Hub : lit le fournisseur actif + sa config en
-// base, route vers le bon appel, renvoie le texte (ou null si aucun fournisseur
-// configuré/actif, ou en cas d'erreur). Ne lève JAMAIS.
+// Point d'entrée pour le reste du Hub : essaie le fournisseur actif, puis celui de
+// secours si l'actif échoue ou ne renvoie rien. Renvoie le texte, ou null si aucun
+// des deux n'a répondu. Ne lève JAMAIS.
 export async function callLLM(
   prompt: string,
   opts?: { system?: string; maxTokens?: number }
 ): Promise<string | null> {
+  const order: LlmProvider[] = []
   try {
     const active = await getActiveProvider()
-    if (!active) return null
-    const cfg = await getProviderConfig(active)
-    if (!isConfigured(cfg)) return null
-    const text = await callProvider(cfg as ProviderConfig, prompt, opts)
-    return text || null
-  } catch {
-    return null
+    if (active) order.push(active)
+    const fallback = await getFallbackProvider()
+    if (fallback && fallback !== active) order.push(fallback)
+  } catch { return null }
+  for (const provider of order) {
+    try {
+      const cfg = await getProviderConfig(provider)
+      if (!isConfigured(cfg)) continue
+      const text = await callProvider(cfg as ProviderConfig, prompt, opts)
+      if (text) return text
+    } catch (e) {
+      console.warn(`[llm] ${provider} en échec : ${String((e as Error)?.message ?? e).slice(0, 160)}`)
+    }
   }
+  return null
 }

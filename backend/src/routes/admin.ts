@@ -6,6 +6,7 @@ import { isConnected } from '../ws'
 import { jf, jellyfinConfigured, jellyfinUrl } from '../jellyfin'
 import { tmdbKeyInfo, checkTmdbKey, maskTmdbKey } from '../tmdbKey'
 import { getRefreshHours } from '../iptvVodCache'
+import { startCompute } from '../reco/service'
 
 // Tableau de santé de la section Admin (monté derrière requireAdmin) : une ligne par
 // service dont dépend le Hub, pour répondre d'un coup d'œil à « qu'est-ce qui tourne ? ».
@@ -93,11 +94,12 @@ async function iptvService(): Promise<Service> {
 
 async function llmService(): Promise<Service> {
   const base = { key: 'llm', label: 'IA du companion', link: '/admin/llm' }
-  const { rows } = await db.execute('SELECT active_provider FROM llm_settings WHERE id = 1').catch(() => ({ rows: [] as any[] }))
+  const { rows } = await db.execute('SELECT active_provider, fallback_provider FROM llm_settings WHERE id = 1').catch(() => ({ rows: [] as any[] }))
   const active = (rows[0] as any)?.active_provider
+  const fallback = (rows[0] as any)?.fallback_provider
   if (!active) return { ...base, state: 'off', detail: 'Aucun fournisseur actif' }
   const { rows: p } = await db.execute({ sql: 'SELECT model FROM llm_providers WHERE provider = ?', args: [active] })
-  return { ...base, state: 'ok', detail: `${active}${(p[0] as any)?.model ? ' · ' + (p[0] as any).model : ''}` }
+  return { ...base, state: 'ok', detail: `${active}${(p[0] as any)?.model ? ' · ' + (p[0] as any).model : ''}${fallback ? ` · secours : ${fallback}` : ''}` }
 }
 
 router.get('/health', async (_req, res) => {
@@ -142,6 +144,53 @@ router.delete('/devices/stale', async (_req, res) => {
   const stale = rows.filter((d: any) => !isConnected(String(d.id)) && now - Number(d.last_seen ?? 0) > STALE_DEVICE_MS)
   for (const d of stale) await db.execute({ sql: 'DELETE FROM devices WHERE id = ?', args: [(d as any).id] })
   res.json({ ok: true, removed: stale.map((d: any) => ({ id: d.id, name: d.name })) })
+})
+
+// ── Page Système : sauvegarde et maintenance ─────────────────────────────────
+
+const SECRET_KEYS = new Set(['pass', 'password', 'client_secret', 'api_key', 'xtream_pass', 'pin_hash', 'auth_token', 'parked_token', 'access_token', 'refresh_token', 'nfc_token'])
+// Retire les secrets d'une ligne (y compris dans une colonne JSON), en gardant la trace
+// qu'il y en avait un : la sauvegarde sert à reconstruire la configuration, pas à
+// transporter des mots de passe.
+function scrub(v: any): any {
+  if (Array.isArray(v)) return v.map(scrub)
+  if (v && typeof v === 'object') {
+    const out: Record<string, any> = {}
+    for (const [k, val] of Object.entries(v)) {
+      if (SECRET_KEYS.has(k)) { if (val) out[`has_${k}`] = true; continue }
+      out[k] = scrub(val)
+    }
+    return out
+  }
+  if (typeof v === 'string' && /^[\[{]/.test(v)) { try { return scrub(JSON.parse(v)) } catch { return v } }
+  return typeof v === 'bigint' ? Number(v) : v
+}
+
+const EXPORT_TABLES = ['users', 'devices', 'device_config', 'credentials', 'iptv_category_prefs', 'app_settings', 'llm_providers', 'llm_settings', 'jellyfin_config', 'playlists', 'playlist_items', 'favorites']
+
+// GET /export : configuration du Hub en JSON, sans aucun secret.
+router.get('/export', async (_req, res) => {
+  const tables: Record<string, any[]> = {}
+  for (const t of EXPORT_TABLES) {
+    try { tables[t] = (await db.execute(`SELECT * FROM ${t}`)).rows.map(scrub) } catch { tables[t] = [] }
+  }
+  const stamp = new Date().toISOString().slice(0, 10)
+  res.setHeader('Content-Disposition', `attachment; filename="hub-mediacenter-${stamp}.json"`)
+  res.json({ app: 'hub-mediacenter', exported_at: new Date().toISOString(), build: BUILD, note: 'Sans secrets : mots de passe, clés, jetons et PIN sont retirés.', tables })
+})
+
+// POST /maintenance/reco : relance le calcul « Pour toi » de tous les profils.
+router.post('/maintenance/reco', async (_req, res) => {
+  const { rows } = await db.execute('SELECT id FROM users')
+  for (const r of rows) startCompute(Number((r as any).id))
+  res.json({ ok: true, profiles: rows.length })
+})
+
+// POST /maintenance/artwork : vide le cache des affiches (elles sont redemandées à l'affichage).
+router.post('/maintenance/artwork', async (_req, res) => {
+  const { rows } = await db.execute('SELECT COUNT(*) AS n FROM artwork_cache')
+  await db.execute('DELETE FROM artwork_cache')
+  res.json({ ok: true, removed: Number((rows[0] as any)?.n ?? 0) })
 })
 
 export default router

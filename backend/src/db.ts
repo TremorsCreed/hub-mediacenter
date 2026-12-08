@@ -457,6 +457,7 @@ export async function initDb() {
     );
 
     INSERT INTO llm_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+    ALTER TABLE llm_settings ADD COLUMN IF NOT EXISTS fallback_provider TEXT;
 
     -- Réglages globaux de l'app (singleton id=1). iptv_refresh_hours = intervalle de
     -- rafraîchissement du cache catalogue IPTV, en heures (défaut 24h ; configurable

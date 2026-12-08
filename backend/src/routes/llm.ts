@@ -9,6 +9,7 @@ import {
   effectiveModel,
   getProviderConfig,
   getActiveProvider,
+  getFallbackProvider,
   callProvider,
   fetchProviderQuota,
   type LlmProvider,
@@ -30,9 +31,10 @@ router.get('/', async (_req, res) => {
       has_key: !!(cfg?.api_key && cfg.api_key.trim()),
       base_url: cfg?.base_url ?? null,
       model: cfg ? effectiveModel(cfg) : DEFAULT_MODELS[provider],
+      default_model: DEFAULT_MODELS[provider],
     })
   }
-  res.json({ active_provider: active, providers })
+  res.json({ active_provider: active, fallback_provider: await getFallbackProvider(), providers })
 })
 
 const UpsertSchema = z.object({
@@ -83,26 +85,52 @@ router.post('/active', async (req, res) => {
   const provider = normalizeProvider(parsed.data.provider)
   if (!provider) return res.status(400).json({ error: 'unknown_provider' })
   const cfg = await getProviderConfig(provider)
-  if (!isConfigured(cfg)) return res.status(400).json({ error: 'not_configured' })
-  await db.execute({ sql: 'UPDATE llm_settings SET active_provider = ? WHERE id = 1', args: [provider] })
+  if (!isConfigured(cfg)) return res.status(400).json({ error: 'Ce fournisseur n\'est pas encore configuré.' })
+  // Un fournisseur ne peut pas être à la fois l'actif et son propre secours.
+  await db.execute({ sql: 'UPDATE llm_settings SET active_provider = ?, fallback_provider = CASE WHEN fallback_provider = ? THEN NULL ELSE fallback_provider END WHERE id = 1', args: [provider, provider] })
   res.json({ ok: true, active_provider: provider })
 })
 
-// POST /api/llm/:provider/test : appel minimal (timeout 20s). Utilise le model stocké.
+// POST /api/llm/fallback { provider | null } : fournisseur de secours (configuré, et
+// différent de l'actif). null le retire.
+router.post('/fallback', async (req, res) => {
+  const raw = req.body?.provider
+  if (raw == null || raw === '') {
+    await db.execute('UPDATE llm_settings SET fallback_provider = NULL WHERE id = 1')
+    return res.json({ ok: true, fallback_provider: null })
+  }
+  const provider = normalizeProvider(String(raw))
+  if (!provider) return res.status(400).json({ error: 'Fournisseur inconnu.' })
+  if (provider === await getActiveProvider()) return res.status(400).json({ error: 'Le secours doit être différent du fournisseur actif.' })
+  if (!isConfigured(await getProviderConfig(provider))) return res.status(400).json({ error: 'Ce fournisseur n\'est pas encore configuré.' })
+  await db.execute({ sql: 'UPDATE llm_settings SET fallback_provider = ? WHERE id = 1', args: [provider] })
+  res.json({ ok: true, fallback_provider: provider })
+})
+
+// POST /api/llm/:provider/test { api_key?, base_url?, model? } : appel minimal (20 s
+// au plus). Les valeurs du corps priment sur celles en base, ce qui permet d'essayer
+// une clé ou un modèle AVANT de l'enregistrer ; un champ absent reprend la valeur stockée.
 router.post('/:provider/test', async (req, res) => {
   const provider = normalizeProvider(req.params.provider)
   if (!provider) return res.status(400).json({ error: 'unknown_provider' })
-  const cfg = await getProviderConfig(provider)
-  if (!isConfigured(cfg)) return res.status(400).json({ ok: false, error: 'not_configured' })
+  const stored = await getProviderConfig(provider)
+  const b = (req.body ?? {}) as { api_key?: unknown; base_url?: unknown; model?: unknown }
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : undefined)
+  const cfg: ProviderConfig = {
+    provider,
+    api_key: str(b.api_key) || stored?.api_key || null,
+    base_url: str(b.base_url) !== undefined ? (str(b.base_url) || null) : (stored?.base_url ?? null),
+    model: str(b.model) !== undefined ? (str(b.model) || null) : (stored?.model ?? null),
+  }
+  if (!isConfigured(cfg)) {
+    return res.json({ ok: false, error: provider === 'ollama' ? 'Adresse du serveur Ollama manquante.' : 'Clé d\'API manquante.' })
+  }
   const t0 = Date.now()
   try {
-    const sample = await callProvider(cfg as ProviderConfig, 'Réponds simplement « OK ».', {
-      maxTokens: 16,
-      timeoutMs: 20000,
-    })
-    res.json({ ok: true, latency_ms: Date.now() - t0, sample: (sample || '').slice(0, 200) })
+    const sample = await callProvider(cfg, 'Réponds simplement « OK ».', { maxTokens: 16, timeoutMs: 20000 })
+    res.json({ ok: true, latency_ms: Date.now() - t0, model: effectiveModel(cfg), sample: (sample || '').slice(0, 200) })
   } catch (e: any) {
-    res.json({ ok: false, latency_ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) })
+    res.json({ ok: false, latency_ms: Date.now() - t0, model: effectiveModel(cfg), error: String(e?.message ?? e).slice(0, 300) })
   }
 })
 
@@ -129,6 +157,7 @@ router.delete('/:provider', async (req, res) => {
   if (!provider) return res.status(400).json({ error: 'unknown_provider' })
   await db.execute({ sql: 'DELETE FROM llm_providers WHERE provider = ?', args: [provider] })
   await db.execute({ sql: 'UPDATE llm_settings SET active_provider = NULL WHERE id = 1 AND active_provider = ?', args: [provider] })
+  await db.execute({ sql: 'UPDATE llm_settings SET fallback_provider = NULL WHERE id = 1 AND fallback_provider = ?', args: [provider] }).catch(() => {})
   res.json({ ok: true })
 })
 

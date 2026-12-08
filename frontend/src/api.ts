@@ -703,7 +703,9 @@ export interface LlmConfig {
   has_key: boolean
   base_url?: string | null
   model?: string | null
+  default_model?: string
   active: boolean
+  fallback: boolean
 }
 // Quota renvoye par /llm/:provider/quota. supported=false : ce fournisseur n'expose
 // rien (seul OpenRouter le fait aujourd'hui).
@@ -718,6 +720,7 @@ export interface LlmQuota {
 export interface LlmTestResult {
   ok: boolean
   latency_ms?: number
+  model?: string
   sample?: string
   error?: string
 }
@@ -962,6 +965,15 @@ export const api = {
   admin: {
     health: () => get<AdminHealth>('/admin/health'),
     removeStaleDevices: () => del<{ ok: boolean; removed: { id: string; name: string }[] }>('/admin/devices/stale'),
+    // Sauvegarde de la configuration, sans secrets. Passe par fetch pour porter le jeton admin.
+    exportConfig: async () => {
+      const r = await fetch(`${BASE}/admin/export`, { headers: authHeaders() })
+      if (!r.ok) throw new Error(r.status === 403 ? 'Session admin expirée.' : `Export impossible (${r.status}).`)
+      const filename = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') ?? '')?.[1] ?? 'hub-mediacenter.json'
+      return { blob: await r.blob(), filename }
+    },
+    recomputeReco: () => post<{ ok: boolean; profiles: number }>('/admin/maintenance/reco', {}),
+    clearArtwork: () => post<{ ok: boolean; removed: number }>('/admin/maintenance/artwork', {}),
   },
   devices: {
     list: () => get<Device[]>('/devices'),
@@ -1211,13 +1223,15 @@ export const api = {
     // transforme en LlmConfig[] avec le drapeau `active` calculé, sinon configs.find
     // plante au render (ecran noir).
     list: () =>
-      get<{ active_provider: string | null; providers: Array<Omit<LlmConfig, 'active'>> }>('/llm')
-        .then(r => (r.providers ?? []).map(p => ({ ...p, active: p.provider === r.active_provider }))),
+      get<{ active_provider: string | null; fallback_provider?: string | null; providers: Array<Omit<LlmConfig, 'active' | 'fallback'>> }>('/llm')
+        .then(r => (r.providers ?? []).map(p => ({ ...p, active: p.provider === r.active_provider, fallback: p.provider === r.fallback_provider }))),
     save: (provider: LlmProvider, input: LlmUpdateInput) => put<{ ok: boolean }>(`/llm/${provider}`, input),
-    test: (provider: LlmProvider) => post<LlmTestResult>(`/llm/${provider}/test`, {}),
+    // Les valeurs passées priment sur celles enregistrées : on teste la saisie avant de la garder.
+    test: (provider: LlmProvider, input: { api_key?: string; base_url?: string; model?: string } = {}) => post<LlmTestResult>(`/llm/${provider}/test`, input),
     quota: (provider: LlmProvider) => get<LlmQuota>(`/llm/${provider}/quota`),
     remove: (provider: LlmProvider) => del<{ ok: boolean }>(`/llm/${provider}`),
     setActive: (provider: LlmProvider) => post<{ ok: boolean }>('/llm/active', { provider }),
+    setFallback: (provider: LlmProvider | null) => post<{ ok: boolean }>('/llm/fallback', { provider }),
   },
   companion: {
     inbox: (status?: string) =>

@@ -121,7 +121,7 @@ function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void })
                   <h3 className="text-sm font-medium">Profils reliés</h3>
                   <p className="text-xs text-zinc-500">
                     {m.profiles.filter(p => p.configured).length === 0
-                      ? 'Aucun profil relié pour l'instant.'
+                      ? "Aucun profil relié pour l'instant."
                       : m.profiles.filter(p => p.configured).map(p => p.account ? `${p.name} (${p.account})` : p.name).join(', ') + '.'}
                     {' '}Chaque profil se relie avec sa propre clé dans{' '}
                     <Link to="/admin/profiles" className="text-amber-400 hover:underline">Profils</Link>.

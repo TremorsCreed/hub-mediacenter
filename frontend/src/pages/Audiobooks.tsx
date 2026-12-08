@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { AlertCircle, ArrowLeft, Check, Headphones, ListMusic, Loader2, Pause, Play, Plus, RotateCcw, RotateCw, Search, Tv, X } from 'lucide-react'
 import { api, absCoverUrl, playbackTargets, AbsBook, AbsBookSummary, AbsGroup, AbsGroupKind, Device } from '../api'
 import { useCurrentDeviceId } from '../usePersistentDevice'
@@ -308,10 +308,19 @@ export default function Audiobooks() {
   const deviceId = useCurrentDeviceId()
   const device = playbackTargets(devices).find(d => d.id === deviceId) ?? null
 
+  // Arrivée depuis la page Playlists : ?library=…&list=… ouvre directement une liste.
+  const [params, setParams] = useSearchParams()
+  const wanted = useRef<{ library: string; list: string } | null>(params.get('list') ? { library: params.get('library') ?? '', list: params.get('list')! } : null)
+
   const explain = (e: any) => setErr({ text: e.message || 'Livres audio indisponibles.', setup: /configur|relié/i.test(e.message || '') })
 
   useEffect(() => {
-    api.abs.libraries().then(l => { setLibraries(l); setLibrary(l[0]?.id ?? '') }).catch(explain)
+    api.abs.libraries().then(l => {
+      setLibraries(l)
+      const w = wanted.current
+      setLibrary((w && l.find(x => x.id === w.library)?.id) || (l[0]?.id ?? ''))
+      if (w) setTab('playlists')
+    }).catch(explain)
     api.devices.list().then(setDevices).catch(() => {})
   }, [])
 
@@ -341,6 +350,17 @@ export default function Audiobooks() {
     api.abs.groups(tab, library).then(g => { if (!stale) { setGroups(g); setErr(null) } }).catch(e => { if (!stale) { setGroups([]); explain(e) } })
     return () => { stale = true }
   }, [tab, library])
+
+  // La liste demandée dans l'adresse s'ouvre dès que les listes sont chargées (une seule fois).
+  useEffect(() => {
+    const w = wanted.current
+    if (!w || tab !== 'playlists' || !groups || !library) return
+    wanted.current = null
+    setParams({}, { replace: true })
+    const g = groups.find(x => x.id === w.list)
+    if (g) openGroup('playlists', g)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups, tab, library])
 
   const openGroup = (kind: AbsGroupKind, g: AbsGroup) => {
     api.abs.group(kind, g.id, library).then(r => setGroup({ kind, id: g.id, name: r.name, description: r.description, books: r.books })).catch(explain)

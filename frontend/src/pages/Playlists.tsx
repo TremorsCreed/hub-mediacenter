@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, Playlist } from '../api'
+import { api, absCoverUrl, AbsGroup, Playlist } from '../api'
+import { useModules } from '../useModules'
+import PoweredBy from '../components/PoweredBy'
 import { useUser } from '../UserContext'
-import { ListVideo, Plus, Users, Lock, X, Loader2, Download, Star } from 'lucide-react'
+import { ListVideo, Plus, Users, Lock, X, Loader2, Download, Star, Headphones } from 'lucide-react'
 
 export default function Playlists() {
   const { currentUser, refresh } = useUser()
@@ -13,6 +15,19 @@ export default function Playlists() {
   const [shared, setShared] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pinningId, setPinningId] = useState<number | null>(null)
+
+  // Listes de lecture du compte Audiobookshelf du profil : montrées ici, gérées là-bas.
+  const absModule = useModules().find(m => m.id === 'audiobookshelf' && m.available)
+  const [absLists, setAbsLists] = useState<(AbsGroup & { library: string })[]>([])
+  useEffect(() => {
+    if (!absModule) { setAbsLists([]); return }
+    let stale = false
+    api.abs.libraries()
+      .then(libs => Promise.all(libs.map(l => api.abs.groups('playlists', l.id).then(gs => gs.map(g => ({ ...g, library: l.id }))))))
+      .then(all => { if (!stale) setAbsLists(all.flat()) })
+      .catch(() => { if (!stale) setAbsLists([]) }) // profil non relié ou serveur muet : pas de section
+    return () => { stale = true }
+  }, [absModule?.id, currentUser?.id])
 
   const load = () => api.playlists.list().then(setPlaylists).catch(() => {})
   useEffect(() => { load() }, [])
@@ -57,7 +72,7 @@ export default function Playlists() {
         </button>
       </div>
 
-      {playlists.length === 0 && (
+      {playlists.length === 0 && absLists.length === 0 && (
         <div className="text-sm text-zinc-600 bg-zinc-900/50 border border-zinc-800 rounded-lg py-12 text-center">
           Aucune playlist. Crée-en une, ou importe une liste (ex. Chronologie MCU).
         </div>
@@ -115,6 +130,31 @@ export default function Playlists() {
           )
         })}
       </div>
+
+      {absModule && absLists.length > 0 && (
+        <section aria-labelledby="pl-abs" className="space-y-3 pt-2">
+          <div className="flex items-center gap-3 flex-wrap">
+            <h2 id="pl-abs" className="text-xs uppercase tracking-wider text-zinc-500 mr-auto">Depuis {absModule.label}</h2>
+            {absModule.product && <PoweredBy product={absModule.product} />}
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-4">
+            {absLists.map(l => (
+              <button
+                key={l.id}
+                onClick={() => navigate(`${absModule.route}?library=${encodeURIComponent(l.library)}&list=${encodeURIComponent(l.id)}`)}
+                className="flex items-center gap-3 text-left bg-zinc-900 border border-zinc-800 rounded-lg p-2 min-h-11 hover:border-amber-500/60 transition-colors"
+              >
+                <img src={absCoverUrl(l.cover_id)} alt="" loading="lazy" className="w-16 h-16 rounded object-cover bg-zinc-800 shrink-0" onError={e => { e.currentTarget.style.visibility = 'hidden' }} />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium truncate">{l.name}</span>
+                  <span className="flex items-center gap-1 text-xs text-zinc-500 mt-0.5"><Headphones size={11} aria-hidden /> {l.count} livre{l.count > 1 ? 's' : ''}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-zinc-600">Ces listes vivent dans {absModule.product?.name ?? absModule.label} : elles s'ouvrent et se modifient dans le catalogue.</p>
+        </section>
+      )}
 
       {creating && (
         <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setCreating(false)}>

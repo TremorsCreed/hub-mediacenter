@@ -37,11 +37,17 @@ async function getAccountRow(userId: number): Promise<TraktAccountRow | null> {
   return (rows[0] as any) ?? null
 }
 
+// Échec de renouvellement par profil : on ne retente pas avant 1 h (le scrobbler
+// interroge toutes les 30 s ; une liaison morte spammait Trakt de refresh en 400).
+// Une nouvelle liaison (fetchAndStoreProfile) efface l'attente.
+const refreshFailedUntil = new Map<number, number>()
+
 // Access token valide pour un profil, rafraîchi si proche de l'expiration.
 async function getAccessToken(userId: number): Promise<string | null> {
   const row = await getAccountRow(userId)
   if (!row) return null
   if (Date.now() < row.expires_at - 60_000) return row.access_token
+  if ((refreshFailedUntil.get(userId) ?? 0) > Date.now()) return null
   const cfg = await getAppConfig()
   if (!cfg) return null
   const r = await fetch(`${TRAKT_API}/oauth/token`, {
@@ -52,7 +58,11 @@ async function getAccessToken(userId: number): Promise<string | null> {
       redirect_uri: 'urn:ietf:wg:oauth:2.0:oob', grant_type: 'refresh_token',
     }),
   })
-  if (!r.ok) { console.error('[trakt] refresh failed:', r.status); return null }
+  if (!r.ok) {
+    console.error(`[trakt] refresh failed: ${r.status} (profil ${userId}, liaison à refaire ; nouvel essai dans 1 h)`)
+    refreshFailedUntil.set(userId, Date.now() + 60 * 60 * 1000)
+    return null
+  }
   const d: any = await r.json()
   const expiresAt = (Number(d.created_at ?? Math.floor(Date.now() / 1000)) + Number(d.expires_in ?? 7776000)) * 1000
   await db.execute({
@@ -73,6 +83,7 @@ export { getAccessToken as getTraktAccessToken }
 
 // Récupère et persiste le profil Trakt après liaison.
 async function fetchAndStoreProfile(userId: number, token: string, cfg: TraktAppConfig, scope: string, expiresAt: number) {
+  refreshFailedUntil.delete(userId)
   let username = '', name = '', image = '', traktId = ''
   try {
     const me = await fetch(`${TRAKT_API}/users/me?extended=full`, { headers: authHeaders(token, cfg.client_id) })

@@ -11,12 +11,10 @@
 // Tout passe par un cache en base : TMDB est lent à l'échelle d'un rendu de dashboard,
 // et surtout on mémorise les échecs pour ne pas retaper l'API à chaque affichage.
 import { db } from './db'
+import { isJwtKey, tmdbKey } from './tmdbKey'
 
-// Clé v3 (query ?api_key=) ou jeton v4 (JWT, en Authorization: Bearer), sous l'un ou
-// l'autre nom de variable : on accepte ce que TMDB donne sans se poser la question.
-const TMDB_KEY = (process.env.TMDB_API_KEY || process.env.TMDB_API_TOKEN || '').trim()
-const TMDB_IS_JWT = TMDB_KEY.startsWith('eyJ')
-export const tmdbConfigured = (): boolean => TMDB_KEY.length > 0
+// Clé lue à chaque résolution (credential « tmdb », sinon environnement) : voir tmdbKey.ts.
+export const tmdbConfigured = async (): Promise<boolean> => (await tmdbKey()).length > 0
 
 const POSTER_BASE = 'https://image.tmdb.org/t/p/w500'
 const BACKDROP_BASE = 'https://image.tmdb.org/t/p/w780'
@@ -76,8 +74,9 @@ export function youtubeId(mediaId?: string | null, mediaUri?: string | null): st
 }
 
 // ── Recherche TMDB ───────────────────────────────────────────────────────────
-async function tmdbSearch(query: string, kindHint: string): Promise<Artwork | null> {
+async function tmdbSearch(query: string, kindHint: string, TMDB_KEY: string): Promise<Artwork | null> {
   if (!TMDB_KEY) return null
+  const TMDB_IS_JWT = isJwtKey(TMDB_KEY)
   // search/multi couvre films, séries et animes d'un coup : on ne sait pas toujours à
   // quel type on a affaire (un titre de MediaSession ne le dit pas).
   const path = 'search/multi'
@@ -156,11 +155,12 @@ export async function resolveArtwork(input: ResolveInput): Promise<Artwork> {
     }
   } catch { /* le cache est un confort, pas une dépendance */ }
 
-  // Sans clé API, on ne note rien en cache : le jour où TMDB_API_KEY est renseignée,
+  // Sans clé API, on ne note rien en cache : le jour où la clé TMDB est renseignée,
   // tous les titres doivent être réessayés, pas condamnés par un échec mis en cache.
-  if (!TMDB_KEY) return none
+  const apiKey = await tmdbKey()
+  if (!apiKey) return none
 
-  const found = await tmdbSearch(title, kindHint)
+  const found = await tmdbSearch(title, kindHint, apiKey)
   try {
     await db.execute({
       sql: `INSERT INTO artwork_cache (search_key, query, poster, backdrop, source, tmdb_id, found, checked_at)

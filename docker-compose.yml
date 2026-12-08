@@ -17,8 +17,9 @@ services:
       - MARQUESAS_URL=${MARQUESAS_URL:-http://192.168.1.223:8090}
       - TRAKT_CLIENT_ID=${TRAKT_CLIENT_ID:-}
       - TRAKT_CLIENT_SECRET=${TRAKT_CLIENT_SECRET:-}
-      # TMDB_API_KEY : jaquettes de repli retrouvees par titre (/api/artwork). Sans
-      # elle, le Hub se rabat sur une vignette generee, sans rien casser.
+      # TMDB_API_KEY : cle TMDB de repli (Pour toi, jaquettes, import Netflix). La cle
+      # saisie dans Admin > Credentials passe devant ; sans aucune des deux, le Hub
+      # se rabat sur une vignette generee, sans rien casser.
       - TMDB_API_KEY=${TMDB_API_KEY:-}
       # Jellyfin (remplace Plex depuis 2026-12) : catalogue, Reprendre par utilisateur
       # et pilotage des TV par l'API Sessions. Cle API dans la stack Portainer.

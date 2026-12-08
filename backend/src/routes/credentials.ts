@@ -3,12 +3,13 @@ import { z } from 'zod'
 import { db } from '../db'
 import { getVodList, getLiveList, invalidate } from '../iptvVodCache'
 import { checkTraktClientId } from '../traktKeys'
+import { checkTmdbKey, invalidateTmdbKey, maskTmdbKey, tmdbKeyInfo } from '../tmdbKey'
 
 const router = Router()
 
 const CredentialSchema = z.object({
   name: z.string().min(1),
-  type: z.enum(['xtream', 'spotify_app', 'trakt_app']),
+  type: z.enum(['xtream', 'spotify_app', 'trakt_app', 'tmdb']),
   data: z.record(z.unknown()).default({})
 }).transform(c => {
   // Trim les champs string du data — les credentials copiés-collés ont souvent des
@@ -17,6 +18,7 @@ const CredentialSchema = z.object({
     xtream: ['server', 'user', 'pass', 'ext'],
     spotify_app: ['client_id', 'client_secret', 'redirect_uri'],
     trakt_app: ['client_id', 'client_secret'],
+    tmdb: ['api_key'],
   }
   const keys = trimKeys[c.type]
   if (keys && c.data) {
@@ -39,9 +41,63 @@ async function traktAppError(data: Record<string, unknown>): Promise<string | nu
   return null
 }
 
+// Clé TMDB : vérifiée auprès de TMDB avant d'être gardée. `current` est la clé déjà
+// en base lors d'une modification : un champ laissé vide la conserve (l'interface ne
+// la reçoit jamais, elle ne peut donc pas la renvoyer).
+async function tmdbData(data: Record<string, unknown>, current = ''): Promise<{ data: { api_key: string } } | { error: string }> {
+  const typed = typeof data.api_key === 'string' ? data.api_key.trim() : ''
+  const key = typed || current
+  if (!key) return { error: 'Clé TMDB requise (clé API v3 ou jeton v4, depuis themoviedb.org/settings/api).' }
+  if (typed) {
+    const check = await checkTmdbKey(typed)
+    if (check === 'invalid') return { error: 'TMDB refuse cette clé. Vérifie-la sur themoviedb.org/settings/api.' }
+    if (check === 'unreachable') return { error: 'TMDB injoignable, réessaie dans un instant.' }
+  }
+  return { data: { api_key: key } }
+}
+
+async function storedTmdbKey(id?: string | number): Promise<string> {
+  const { rows } = id == null
+    ? await db.execute("SELECT data FROM credentials WHERE type = 'tmdb' ORDER BY id LIMIT 1")
+    : await db.execute({ sql: "SELECT data FROM credentials WHERE type = 'tmdb' AND id = ?", args: [id] })
+  if (!rows.length) return ''
+  try { return String(JSON.parse((rows[0] as any).data as string).api_key ?? '').trim() } catch { return '' }
+}
+
+// Une nouvelle clé change la donne pour tout ce qui a échoué avec l'ancienne : les
+// affiches introuvables sont réessayées, un calcul « Pour toi » en erreur repart.
+async function tmdbKeyChanged(): Promise<void> {
+  invalidateTmdbKey()
+  await db.execute('DELETE FROM artwork_cache WHERE found = 0').catch(() => {})
+  await db.execute("UPDATE reco_results SET started_at = 0 WHERE status = 'error'").catch(() => {})
+}
+
 router.get('/', async (_req, res) => {
   const { rows } = await db.execute('SELECT id, name, type, data, created_at, updated_at FROM credentials ORDER BY name')
-  res.json(rows.map((r: any) => ({ ...r, data: JSON.parse(r.data as string) })))
+  res.json(rows.map((r: any) => {
+    const data = JSON.parse(r.data as string)
+    // La clé TMDB ne repart jamais vers l'interface : seulement son type et sa fin.
+    return { ...r, data: r.type === 'tmdb' ? maskTmdbKey(String(data.api_key ?? '')) : data }
+  }))
+})
+
+// État de la clé TMDB réellement utilisée par le Hub (credential, sinon environnement).
+router.get('/tmdb/status', async (_req, res) => {
+  const info = await tmdbKeyInfo()
+  res.json({ source: info.source, ...maskTmdbKey(info.key) })
+})
+
+// Teste une clé TMDB : celle du corps si elle est fournie (avant enregistrement),
+// sinon celle que le Hub utilise déjà.
+router.post('/tmdb/test', async (req, res) => {
+  const typed = typeof req.body?.api_key === 'string' ? req.body.api_key.trim() : ''
+  const info = typed ? { key: typed, source: 'typed' as const } : await tmdbKeyInfo()
+  if (!info.key) return res.json({ ok: false, status: 'missing', source: info.source, message: 'Aucune clé TMDB : saisis-en une ici.' })
+  const status = await checkTmdbKey(info.key)
+  const message = status === 'ok' ? 'Clé valide : TMDB répond.'
+    : status === 'invalid' ? 'TMDB refuse cette clé.'
+    : 'TMDB injoignable, réessaie dans un instant.'
+  res.json({ ok: status === 'ok', status, source: info.source, ...maskTmdbKey(info.key), message })
 })
 
 router.post('/', async (req, res) => {
@@ -50,6 +106,14 @@ router.post('/', async (req, res) => {
   if (parsed.data.type === 'trakt_app') {
     const err = await traktAppError(parsed.data.data)
     if (err) return res.status(400).json({ error: err })
+  }
+  if (parsed.data.type === 'tmdb') {
+    // Une seule clé TMDB pour le Hub.
+    const { rows } = await db.execute("SELECT id FROM credentials WHERE type = 'tmdb' LIMIT 1")
+    if (rows.length) return res.status(400).json({ error: 'Une clé TMDB est déjà enregistrée : modifie-la plutôt que d\'en créer une autre.' })
+    const r = await tmdbData(parsed.data.data)
+    if ('error' in r) return res.status(400).json({ error: r.error })
+    parsed.data.data = r.data
   }
   const now = Date.now()
   const r = await db.execute({
@@ -62,6 +126,7 @@ router.post('/', async (req, res) => {
     getVodList(id).catch(() => {})
     getLiveList(id).catch(() => {})
   }
+  if (parsed.data.type === 'tmdb') await tmdbKeyChanged()
   res.json({ ok: true, id })
 })
 
@@ -71,6 +136,11 @@ router.put('/:id', async (req, res) => {
   if (parsed.data.type === 'trakt_app') {
     const err = await traktAppError(parsed.data.data)
     if (err) return res.status(400).json({ error: err })
+  }
+  if (parsed.data.type === 'tmdb') {
+    const r = await tmdbData(parsed.data.data, await storedTmdbKey(req.params.id))
+    if ('error' in r) return res.status(400).json({ error: r.error })
+    parsed.data.data = r.data
   }
   await db.execute({
     sql: 'UPDATE credentials SET name = ?, type = ?, data = ?, updated_at = ? WHERE id = ?',
@@ -82,6 +152,7 @@ router.put('/:id', async (req, res) => {
     getVodList(id).catch(() => {})
     getLiveList(id).catch(() => {})
   }
+  if (parsed.data.type === 'tmdb') await tmdbKeyChanged()
   res.json({ ok: true })
 })
 
@@ -90,6 +161,7 @@ router.delete('/:id', async (req, res) => {
   await db.execute({ sql: 'UPDATE device_config SET xtream_credential_id = NULL WHERE xtream_credential_id = ?', args: [req.params.id] })
   await db.execute({ sql: 'DELETE FROM credentials WHERE id = ?', args: [req.params.id] })
   invalidate(id)
+  invalidateTmdbKey()
   res.json({ ok: true })
 })
 

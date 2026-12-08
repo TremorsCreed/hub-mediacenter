@@ -29,10 +29,10 @@ router.get('/', async (req, res) => {
 })
 
 // POST /refresh : force un recalcul en fond.
-router.post('/refresh', (req, res) => {
+router.post('/refresh', async (req, res) => {
   const uid = userOf(req)
   if (uid == null) return needUser(res)
-  if (!tmdbReady()) return res.json({ ok: false, status: 'error', error: TMDB_MISSING_MSG })
+  if (!(await tmdbReady())) return res.json({ ok: false, status: 'error', error: TMDB_MISSING_MSG })
   startCompute(uid)
   res.json({ ok: true, status: 'computing' })
 })
@@ -117,7 +117,7 @@ router.post('/history/netflix', requireAdmin, async (req, res) => {
   try {
     const { rows } = await db.execute({ sql: 'SELECT id FROM users WHERE id = ?', args: [p.data.user_id] })
     if (!rows.length) return res.status(404).json({ error: 'Profil introuvable.' })
-    res.json(startNetflixImport(p.data.user_id, p.data.csv))
+    res.json(await startNetflixImport(p.data.user_id, p.data.csv))
   } catch (e) {
     res.status(400).json({ error: (e as Error).message })
   }

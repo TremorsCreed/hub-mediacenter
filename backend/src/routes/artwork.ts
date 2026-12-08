@@ -93,7 +93,7 @@ router.get('/info', async (req, res) => {
     source: art.source,
     tmdb_id: art.tmdb_id ?? null,
     hue: placeholderHue(cleanTitle(title)),
-    tmdb_configured: tmdbConfigured(),
+    tmdb_configured: await tmdbConfigured(),
   })
 })
 

@@ -12,8 +12,8 @@
 import { db } from '../db'
 import { insertHistory, invalidate, type HistRow } from './service'
 import { traktFetch, getTraktAccessToken } from '../routes/traktAuth'
+import { isJwtKey, tmdbKey } from '../tmdbKey'
 
-const TMDB_KEY = (process.env.TMDB_API_KEY || process.env.TMDB_API_TOKEN || '').trim()
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 // ── Suivi des imports en cours (un par profil, en mémoire) ───────────────────
@@ -134,7 +134,8 @@ async function tmdb(path: string, params: Record<string, string> = {}): Promise<
   const url = new URL(`https://api.themoviedb.org/3${path}`)
   url.searchParams.set('language', 'fr-FR')
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
-  const jwt = TMDB_KEY.startsWith('eyJ')
+  const TMDB_KEY = await tmdbKey()
+  const jwt = isJwtKey(TMDB_KEY)
   if (!jwt) url.searchParams.set('api_key', TMDB_KEY)
   for (let a = 0; a < 4; a++) {
     try {
@@ -313,10 +314,12 @@ async function pushTrakt(userId: number, rows: HistRow[]): Promise<NonNullable<I
 
 // ── Orchestration ────────────────────────────────────────────────────────────
 // dryRun : tout le rapprochement, sans écrire en base ni envoyer à Trakt (contrôle).
-export function startNetflixImport(userId: number, csv: string, opts: { dryRun?: boolean } = {}): ImportJob {
+export async function startNetflixImport(userId: number, csv: string, opts: { dryRun?: boolean } = {}): Promise<ImportJob> {
+  if (jobs.get(userId)?.status === 'running') return jobs.get(userId)!
+  if (!(await tmdbKey())) throw new Error("TMDB n'est pas configuré : saisis la clé TMDB dans Admin > Credentials.")
+  // Relu après l'attente : deux demandes simultanées ne lancent qu'un import.
   const cur = jobs.get(userId)
   if (cur?.status === 'running') return cur
-  if (!TMDB_KEY) throw new Error("TMDB n'est pas configuré : renseigne TMDB_API_KEY dans la stack du Hub.")
   const { items, dropped } = parseNetflix(csv) // erreurs de format remontées tout de suite
   if (!items.length) throw new Error('Aucune lecture trouvée dans le fichier.')
   const job: ImportJob = { status: 'running', phase: 'Recherche des titres', done: 0, total: 0, started_at: Date.now() }

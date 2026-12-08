@@ -9,10 +9,11 @@ import {
   type Availability, type FamilyId, type FeedbackItem, type HistItem, type MediaKind, type RecoCard, type RecoResult, type Verdict,
 } from './engine'
 import { makeTmdbFetch, type TmdbCache } from './tmdbClient'
+import { tmdbKey } from '../tmdbKey'
 
-const TMDB_KEY = (process.env.TMDB_API_KEY || process.env.TMDB_API_TOKEN || '').trim()
-export const tmdbReady = (): boolean => TMDB_KEY.length > 0
-export const TMDB_MISSING_MSG = "TMDB n'est pas configuré : renseigne TMDB_API_KEY ou TMDB_API_TOKEN dans la stack du Hub."
+// Clé lue à chaque calcul (credential « tmdb », sinon environnement) : voir tmdbKey.ts.
+export const tmdbReady = async (): Promise<boolean> => (await tmdbKey()).length > 0
+export const TMDB_MISSING_MSG = "TMDB n'est pas configuré : saisis la clé TMDB dans Admin > Credentials."
 
 const HOUR = 60 * 60 * 1000
 const STALE_MS = 24 * HOUR
@@ -258,7 +259,8 @@ export function startCompute(userId: number): boolean {
 async function runCompute(userId: number): Promise<void> {
   const t0 = Date.now()
   try {
-    if (!tmdbReady()) throw new Error(TMDB_MISSING_MSG)
+    const apiKey = await tmdbKey()
+    if (!apiKey) throw new Error(TMDB_MISSING_MSG)
     const { history, availability, jellyfinRows } = await prepare(userId)
     if (!history.length) {
       await saveResult(userId, 'empty', null, null)
@@ -267,7 +269,7 @@ async function runCompute(userId: number): Promise<void> {
     }
     await db.execute({ sql: 'DELETE FROM tmdb_cache WHERE expires_at < ?', args: [Date.now()] }).catch(() => {})
     const feedback = await loadFeedback(userId)
-    const tmdb = makeTmdbFetch(TMDB_KEY, dbCache)
+    const tmdb = makeTmdbFetch(apiKey, dbCache)
     const res = await computeReco({ history, feedback, tmdb, availability, concurrency: CONCURRENCY })
 
     // Retours arrivés pendant le calcul : on les applique avant d'enregistrer.
@@ -297,7 +299,7 @@ export interface RecoResponse {
 export async function getReco(userId: number): Promise<RecoResponse> {
   const row = await readRow(userId)
   const now = Date.now()
-  if (!tmdbReady()) {
+  if (!(await tmdbReady())) {
     return { status: 'error', error: TMDB_MISSING_MSG, computed_at: row?.computed_at || null, featured: [], rows: row?.data?.rows ?? null, stats: row?.data?.stats ?? null }
   }
   const running = isComputing(userId)

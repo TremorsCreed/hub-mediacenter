@@ -339,10 +339,23 @@ export interface DeviceConfig {
   iptv_player?: 'auto' | 'justplayer' | 'mxplayer' | 'vlc' | 'tivimate'
 }
 
+export interface TmdbKeyStatus {
+  source: 'credential' | 'env' | 'none' | 'typed'
+  has_key?: boolean
+  key_kind?: 'v3' | 'v4' | null
+  key_hint?: string
+}
+export interface TmdbKeyTest extends TmdbKeyStatus {
+  ok: boolean
+  status: 'ok' | 'invalid' | 'unreachable' | 'missing'
+  message: string
+}
+
 export interface Credential {
   id: number
   name: string
-  type: 'xtream' | 'spotify_app' | 'trakt_app'
+  // tmdb : data ne contient jamais la clé, seulement { has_key, key_kind, key_hint }.
+  type: 'xtream' | 'spotify_app' | 'trakt_app' | 'tmdb'
   data: Record<string, any>
   created_at: number
   updated_at: number
@@ -1024,7 +1037,10 @@ export const api = {
     list: () => get<Credential[]>('/credentials'),
     create: (c: Omit<Credential, 'id' | 'created_at' | 'updated_at'>) => post<{ ok: boolean; id: number }>('/credentials', c),
     update: (id: number, c: Omit<Credential, 'id' | 'created_at' | 'updated_at'>) => put<{ ok: boolean }>(`/credentials/${id}`, c),
-    remove: (id: number) => del<{ ok: boolean }>(`/credentials/${id}`)
+    remove: (id: number) => del<{ ok: boolean }>(`/credentials/${id}`),
+    tmdbStatus: () => get<TmdbKeyStatus>('/credentials/tmdb/status'),
+    // Sans api_key : teste la clé que le Hub utilise déjà.
+    tmdbTest: (api_key?: string) => post<TmdbKeyTest>('/credentials/tmdb/test', { api_key: api_key ?? '' }),
   },
   spotify: {
     status: () => get<SpotifyStatus>('/spotify/status'),

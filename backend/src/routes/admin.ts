@@ -181,7 +181,7 @@ function scrub(v: any): any {
   return typeof v === 'bigint' ? Number(v) : v
 }
 
-const EXPORT_TABLES = ['module_config', 'users', 'devices', 'device_config', 'credentials', 'iptv_category_prefs', 'app_settings', 'llm_providers', 'llm_settings', 'jellyfin_config', 'playlists', 'playlist_items', 'favorites']
+const EXPORT_TABLES = ['module_config', 'module_profile_config', 'users', 'devices', 'device_config', 'credentials', 'iptv_category_prefs', 'app_settings', 'llm_providers', 'llm_settings', 'jellyfin_config', 'playlists', 'playlist_items', 'favorites']
 
 // GET /export : configuration du Hub en JSON, sans aucun secret.
 router.get('/export', async (_req, res) => {

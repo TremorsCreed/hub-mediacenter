@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { requireAdmin } from '../auth'
-import { getModule, isModuleConfigured, listModules, mergeConfig, publicConfig, readModule, writeModule } from '../modules/registry'
+import { db } from '../db'
+import { getModule, isModuleConfigured, listModules, mergeConfig, publicConfig, readModule, writeModule, readProfileConfig, writeProfileConfig } from '../modules/registry'
 
 const router = Router()
 
@@ -24,7 +25,17 @@ router.get('/admin', requireAdmin, async (_req, res) => {
   const out = []
   for (const def of listModules()) {
     const m = def.legacy ? null : await readModule(def.id)
+    // Réglages par profil : qui a déjà les siens (jamais la valeur, et le compte reconnu).
+    const profiles: { user_id: number; name: string; configured: boolean; account: string | null }[] = []
+    if (def.profileFields?.length) {
+      const { rows } = await db.execute('SELECT id, name FROM users ORDER BY name')
+      for (const u of rows as any[]) {
+        const pc = await readProfileConfig(def.id, Number(u.id))
+        profiles.push({ user_id: Number(u.id), name: String(u.name), configured: def.profileFields.every(f => !f.required || !!pc[f.key]), account: pc._account || null })
+      }
+    }
     out.push({
+      profile_fields: def.profileFields ?? [], profile_help: def.profileHelp ?? null, profiles,
       id: def.id, label: def.label, description: def.description, family: def.family, icon: def.icon, route: def.route,
       legacy: !!def.legacy, settings_link: def.settingsLink ?? null,
       fields: def.fields ?? [],
@@ -75,11 +86,44 @@ router.put('/:id/enabled', requireAdmin, async (req, res) => {
   res.json({ ok: true, enabled })
 })
 
+// PUT /api/modules/:id/profile/:userId : réglages d'un profil. Testés avant d'être gardés,
+// pour ne jamais enregistrer une clé refusée ou celle d'un autre serveur.
+router.put('/:id/profile/:userId', requireAdmin, async (req, res) => {
+  const def = editable(req.params.id)
+  const userId = parseInt(req.params.userId, 10)
+  if (!def || !def.profileFields?.length || !Number.isFinite(userId)) return res.status(404).json({ error: 'Module inconnu.' })
+  const base = (await readModule(def.id)).config
+  if (!isModuleConfigured(def, base)) return res.status(400).json({ error: 'Configure d\'abord le module.' })
+  const own: Record<string, string> = {}
+  for (const f of def.profileFields) {
+    const v = typeof req.body?.[f.key] === 'string' ? String(req.body[f.key]).trim() : ''
+    if (f.required && !v) return res.status(400).json({ error: `${f.label} manquant.` })
+    own[f.key] = v
+  }
+  let account = ''
+  if (def.testProfile) {
+    const t = await def.testProfile(base, own)
+    if (!t.ok) return res.status(400).json({ error: t.detail })
+    account = t.account ?? ''
+  }
+  await writeProfileConfig(def.id, userId, { ...own, _account: account })
+  res.json({ ok: true, account })
+})
+
+router.delete('/:id/profile/:userId', requireAdmin, async (req, res) => {
+  const def = editable(req.params.id)
+  const userId = parseInt(req.params.userId, 10)
+  if (!def || !Number.isFinite(userId)) return res.status(404).json({ error: 'Module inconnu.' })
+  await writeProfileConfig(def.id, userId, null)
+  res.json({ ok: true })
+})
+
 // DELETE /api/modules/:id/config : oublie les réglages (secrets compris) et éteint le module.
 router.delete('/:id/config', requireAdmin, async (req, res) => {
   const def = editable(req.params.id)
   if (!def) return res.status(404).json({ error: 'Module inconnu.' })
   await writeModule(def.id, { enabled: false, config: {} })
+  await db.execute({ sql: 'DELETE FROM module_profile_config WHERE module_id = ?', args: [def.id] })
   res.json({ ok: true })
 })
 

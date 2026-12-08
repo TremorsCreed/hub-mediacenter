@@ -16,6 +16,56 @@ function Badge({ m }: { m: AdminModule }) {
   return <span className="text-[10px] uppercase tracking-wider text-zinc-600">À configurer</span>
 }
 
+// Une ligne par profil du Hub : sa propre clé pour ce module, testée à l'enregistrement.
+function ProfileRow({ m, p, onChanged }: { m: AdminModule; p: AdminModule['profiles'][number]; onChanged: () => void }) {
+  const field = m.profile_fields[0]
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
+
+  const save = async () => {
+    setBusy(true); setNote(null)
+    try {
+      const r = await api.modules.saveProfile(m.id, p.user_id, { [field.key]: value.trim() })
+      setValue('')
+      setNote({ ok: true, text: r.account ? `Relié au compte ${r.account}.` : 'Enregistré.' })
+      onChanged()
+    } catch (e: any) { setNote({ ok: false, text: e.message || 'Clé refusée.' }) }
+    finally { setBusy(false) }
+  }
+  const remove = async () => {
+    if (!confirm(`Retirer la clé de ${p.name} ?`)) return
+    setBusy(true); setNote(null)
+    try { await api.modules.resetProfile(m.id, p.user_id); onChanged() }
+    catch (e: any) { setNote({ ok: false, text: e.message || 'Action impossible.' }) }
+    finally { setBusy(false) }
+  }
+
+  return (
+    <div className="py-2 border-t border-zinc-800 first:border-t-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="w-28 shrink-0">
+          <div className="text-sm font-medium truncate">{p.name}</div>
+          <div className={`text-[11px] ${p.configured ? 'text-emerald-500' : 'text-zinc-600'}`}>{p.configured ? (p.account ? `Compte ${p.account}` : 'Relié') : 'Sans clé'}</div>
+        </div>
+        <label className="flex-1 min-w-[10rem]">
+          <span className="sr-only">{field.label} de {p.name}</span>
+          <input type="password" autoComplete="off" className={INPUT} value={value} onChange={e => setValue(e.target.value)} placeholder={p.configured ? 'Enregistrée (coller une clé pour la remplacer)' : `${field.label} de ${p.name}`} />
+        </label>
+        <button onClick={save} disabled={busy || !value.trim()} className={`${BTN} bg-zinc-800 hover:bg-zinc-700`}>
+          {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />} Relier
+        </button>
+        {p.configured && (
+          <button onClick={remove} disabled={busy} aria-label={`Retirer la clé de ${p.name}`} title="Retirer la clé" className="w-11 h-11 flex items-center justify-center text-zinc-600 hover:text-red-400 transition-colors disabled:opacity-40">
+            <Trash2 size={14} />
+          </button>
+        )}
+      </div>
+      {note && <p role="status" className={`text-xs mt-1 ${note.ok ? 'text-emerald-400' : 'text-red-400'}`}>{note.text}</p>}
+    </div>
+  )
+}
+
 function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void }) {
   const Icon = ICONS[m.icon] ?? Puzzle
   const [open, setOpen] = useState(!m.legacy && !m.configured)
@@ -47,7 +97,7 @@ function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void })
         <Icon size={18} className="text-amber-400 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold">{m.label}</span>
-          <span className="block text-[11px] text-zinc-500">{FAMILY[m.family] ?? m.family}</span>
+          {(FAMILY[m.family] ?? m.family) !== m.label && <span className="block text-[11px] text-zinc-500">{FAMILY[m.family] ?? m.family}</span>}
         </span>
         <Badge m={m} />
         <ChevronDown size={14} className={`text-zinc-500 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
@@ -108,13 +158,21 @@ function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void })
                     disabled={busy !== null}
                     aria-label={`Oublier les réglages de ${m.label}`}
                     title="Oublier les réglages"
-                    onClick={() => { if (confirm(`Oublier les réglages de ${m.label} (jeton compris) ?`)) run('remove', async () => { await api.modules.reset(m.id); changed() }) }}
+                    onClick={() => { if (confirm(`Oublier les réglages de ${m.label}, clés des profils comprises ?`)) run('remove', async () => { await api.modules.reset(m.id); changed() }) }}
                     className="ml-auto w-11 h-11 flex items-center justify-center text-zinc-600 hover:text-red-400 transition-colors disabled:opacity-40"
                   >
                     {busy === 'remove' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
                   </button>
                 )}
               </div>
+
+              {m.configured && m.profile_fields.length > 0 && (
+                <div className="pt-3 mt-1 border-t border-zinc-800 space-y-1">
+                  <h3 className="text-sm font-medium">Par profil</h3>
+                  {m.profile_help && <p className="text-xs text-zinc-500">{m.profile_help}</p>}
+                  <div>{m.profiles.map(p => <ProfileRow key={p.user_id} m={m} p={p} onChanged={onChanged} />)}</div>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -137,7 +195,7 @@ export default function AdminModules() {
   return (
     <div className="space-y-4 max-w-3xl">
       <h1 className="text-2xl font-bold tracking-tight">Modules</h1>
-      <p className="text-sm text-zinc-400">Chaque module ajoute un catalogue au Hub. Configure-le, teste, enregistre : il apparaît dans le menu.</p>
+      <p className="text-sm text-zinc-400">Chaque module ajoute un catalogue au Hub. Donne son adresse, teste, enregistre : il apparaît dans le menu.</p>
       {err && <div role="alert" className="text-xs rounded px-3 py-2 bg-red-950/30 text-red-300 border border-red-900/40 flex items-center gap-1.5"><AlertCircle size={13} /> {err}</div>}
       {!mods && !err && <p className="text-sm text-zinc-500">Chargement…</p>}
 

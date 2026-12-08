@@ -233,7 +233,7 @@ export default function Audiobooks() {
   const deviceId = useCurrentDeviceId()
   const device = playbackTargets(devices).find(d => d.id === deviceId) ?? null
 
-  const explain = (e: any) => setErr({ text: e.message || 'Livres audio indisponibles.', setup: /configur/i.test(e.message || '') })
+  const explain = (e: any) => setErr({ text: e.message || 'Livres audio indisponibles.', setup: /configur|relié/i.test(e.message || '') })
 
   useEffect(() => {
     api.abs.libraries().then(l => { setLibraries(l); setLibrary(l[0]?.id ?? '') }).catch(explain)

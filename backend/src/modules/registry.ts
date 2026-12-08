@@ -32,8 +32,13 @@ export interface ModuleDef {
   legacy?: boolean        // réglages et disponibilité encore gérés hors du registre
   settingsLink?: string   // où se règle un module legacy
   fields?: ModuleField[]
+  // Champs propres à chaque profil du Hub (ex. une clé d'API par utilisateur).
+  profileFields?: ModuleField[]
+  profileHelp?: string
   // Essaie une configuration (celle en base, ou une saisie pas encore enregistrée).
   test?: (config: Record<string, string>) => Promise<{ ok: boolean; detail: string }>
+  // Essaie les réglages d'un profil avant de les garder ; `account` = compte reconnu.
+  testProfile?: (config: Record<string, string>, own: Record<string, string>) => Promise<{ ok: boolean; detail: string; account?: string }>
 }
 
 const MODULES: ModuleDef[] = [
@@ -59,6 +64,28 @@ export async function initModules(): Promise<void> {
     config TEXT NOT NULL DEFAULT '{}',
     updated_at BIGINT NOT NULL DEFAULT 0
   )`)
+  await db.execute(`CREATE TABLE IF NOT EXISTS module_profile_config (
+    module_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    config TEXT NOT NULL DEFAULT '{}',
+    updated_at BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (module_id, user_id)
+  )`)
+}
+
+// Réglages d'un module pour UN profil (vide si le profil n'a rien de particulier).
+export async function readProfileConfig(id: string, userId: number): Promise<Record<string, string>> {
+  const { rows } = await db.execute({ sql: 'SELECT config FROM module_profile_config WHERE module_id = ? AND user_id = ?', args: [id, userId] })
+  if (!rows.length) return {}
+  try { return JSON.parse(String((rows[0] as any).config || '{}')) } catch { return {} }
+}
+export async function writeProfileConfig(id: string, userId: number, config: Record<string, string> | null): Promise<void> {
+  if (!config) { await db.execute({ sql: 'DELETE FROM module_profile_config WHERE module_id = ? AND user_id = ?', args: [id, userId] }); return }
+  await db.execute({
+    sql: `INSERT INTO module_profile_config (module_id, user_id, config, updated_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT (module_id, user_id) DO UPDATE SET config = excluded.config, updated_at = excluded.updated_at`,
+    args: [id, userId, JSON.stringify(config), Date.now()],
+  })
 }
 
 export interface StoredModule { enabled: boolean; config: Record<string, string> }

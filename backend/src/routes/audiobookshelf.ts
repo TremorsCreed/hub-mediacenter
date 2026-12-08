@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { createHmac, timingSafeEqual } from 'crypto'
 import { Readable } from 'stream'
 import { db } from '../db'
-import { absConfig, absFetch, absJson, AbsError, type AbsConfig } from '../modules/audiobookshelf'
+import { absUrl, absAnyConfig, absConfigFor, absFetch, absJson, AbsError, type AbsConfig } from '../modules/audiobookshelf'
 import { getStreamSecret } from '../modules/registry'
 import { sendPlayCommand, isConnected } from '../ws'
 import { ensureAwake } from '../wake'
@@ -28,10 +28,13 @@ export async function initAudiobookshelf(): Promise<void> {
 
 const uid = (req: any): number | null => (req.userId as number | null) ?? null
 
-// Toute route passe par là : module éteint ou incomplet → 409 lisible par l'écran.
-async function cfgOr409(res: any): Promise<AbsConfig | null> {
-  const cfg = await absConfig()
-  if (!cfg) res.status(409).json({ error: 'Le module Livres audio n\'est pas configuré.', code: 'not_configured' })
+// Toute route de navigation passe par là. Deux refus distincts, lisibles par l'écran :
+// module non configuré, ou profil sans clé à lui.
+type Cfg = AbsConfig
+async function cfgOr409(req: any, res: any): Promise<Cfg | null> {
+  if (!(await absUrl())) { res.status(409).json({ error: 'Le module Livres audio n\'est pas configuré.', code: 'not_configured' }); return null }
+  const cfg = await absConfigFor(uid(req))
+  if (!cfg) res.status(409).json({ error: 'Ce profil n\'est pas relié à Audiobookshelf : il lui faut sa clé d\'API.', code: 'not_linked' })
   return cfg
 }
 function fail(res: any, e: any) {
@@ -43,19 +46,21 @@ function fail(res: any, e: any) {
 // La balise audio du navigateur et VLC ne savent pas envoyer nos en-têtes : l'adresse
 // porte donc une signature à durée limitée, valable pour un seul livre.
 const LINK_TTL_MS = 24 * 60 * 60 * 1000
-async function sign(itemId: string, exp: number): Promise<string> {
-  return createHmac('sha256', await getStreamSecret()).update(`${itemId}:${exp}`).digest('hex').slice(0, 40)
+async function sign(itemId: string, userId: number, exp: number): Promise<string> {
+  return createHmac('sha256', await getStreamSecret()).update(`${itemId}:${userId}:${exp}`).digest('hex').slice(0, 40)
 }
-async function signedQuery(itemId: string): Promise<string> {
+// La signature porte le profil : le flux est lu avec SA clé, donc avec ses droits.
+async function signedQuery(itemId: string, userId: number): Promise<string> {
   const exp = Date.now() + LINK_TTL_MS
-  return `exp=${exp}&sig=${await sign(itemId, exp)}`
+  return `u=${userId}&exp=${exp}&sig=${await sign(itemId, userId, exp)}`
 }
-async function checkSig(itemId: string, q: any): Promise<boolean> {
+async function checkSig(itemId: string, q: any): Promise<number | null> {
   const exp = Number(q?.exp)
+  const userId = Number(q?.u)
   const sig = String(q?.sig ?? '')
-  if (!Number.isFinite(exp) || exp < Date.now() || sig.length !== 40) return false
-  const good = await sign(itemId, exp)
-  return timingSafeEqual(Buffer.from(sig), Buffer.from(good))
+  if (!Number.isFinite(exp) || exp < Date.now() || !Number.isInteger(userId) || sig.length !== 40) return null
+  const good = await sign(itemId, userId, exp)
+  return timingSafeEqual(Buffer.from(sig), Buffer.from(good)) ? userId : null
 }
 
 // ── Lecture d'un livre côté Audiobookshelf (avec petit cache) ───────────────
@@ -84,7 +89,8 @@ function summarize(li: any) {
 }
 
 async function loadBook(cfg: AbsConfig, id: string): Promise<Book> {
-  const hit = bookCache.get(id)
+  const ck = `${cfg.api_key}:${id}`
+  const hit = bookCache.get(ck)
   if (hit && Date.now() - hit.at < BOOK_TTL_MS) return hit.book
   const li = await absJson<any>(cfg, `/api/items/${encodeURIComponent(id)}?expanded=1`)
   const md = li?.media?.metadata ?? {}
@@ -107,29 +113,13 @@ async function loadBook(cfg: AbsConfig, id: string): Promise<Book> {
     tracks,
     chapters: (li?.media?.chapters ?? []).map((c: any) => ({ start_s: Number(c.start ?? 0), end_s: Number(c.end ?? 0), title: String(c.title ?? '') })),
   }
-  bookCache.set(id, { at: Date.now(), book })
+  bookCache.set(ck, { at: Date.now(), book })
   return book
 }
 
 // ── Progression ─────────────────────────────────────────────────────────────
-// Le jeton relie le Hub à UN compte Audiobookshelf. Le profil du Hub qui porte le même
-// nom que ce compte voit sa progression synchronisée dans les deux sens ; les autres
-// profils gardent la leur dans le Hub.
-let meCache: { at: number; url: string; username: string } | null = null
-async function absUsername(cfg: AbsConfig): Promise<string> {
-  if (meCache && meCache.url === cfg.url && Date.now() - meCache.at < BOOK_TTL_MS) return meCache.username
-  const me = await absJson<any>(cfg, '/api/me')
-  meCache = { at: Date.now(), url: cfg.url, username: String(me.username ?? '') }
-  return meCache.username
-}
-async function profileIsAbsAccount(cfg: AbsConfig, userId: number): Promise<boolean> {
-  try {
-    const { rows } = await db.execute({ sql: 'SELECT name FROM users WHERE id = ?', args: [userId] })
-    const name = String((rows[0] as any)?.name ?? '').trim().toLowerCase()
-    return !!name && name === (await absUsername(cfg)).trim().toLowerCase()
-  } catch { return false }
-}
-
+// Chaque profil relié parle à Audiobookshelf avec sa clé : sa progression y est poussée
+// et rapatriée. La table abs_progress en garde une copie pour les listes du Hub.
 async function upsertProgress(userId: number, itemId: string, p: { current_s: number; duration_s: number; finished: boolean; title?: string; author?: string; at?: number }) {
   await db.execute({
     sql: `INSERT INTO abs_progress (user_id, item_id, current_s, duration_s, finished, title, author, updated_at)
@@ -142,8 +132,7 @@ async function upsertProgress(userId: number, itemId: string, p: { current_s: nu
 }
 
 // Rapatrie ce qui a été écouté ailleurs (app officielle) pour le profil relié au compte.
-async function pullFromAbs(cfg: AbsConfig, userId: number): Promise<void> {
-  if (!(await profileIsAbsAccount(cfg, userId))) return
+async function pullFromAbs(cfg: Cfg, userId: number): Promise<void> {
   const me = await absJson<any>(cfg, '/api/me')
   const { rows } = await db.execute({ sql: 'SELECT item_id, updated_at FROM abs_progress WHERE user_id = ?', args: [userId] })
   const known = new Map(rows.map((r: any) => [String(r.item_id), Number(r.updated_at)]))
@@ -165,8 +154,8 @@ async function progressMap(userId: number | null): Promise<Record<string, { curr
 
 // ── Routes de navigation ────────────────────────────────────────────────────
 
-router.get('/libraries', async (_req, res) => {
-  const cfg = await cfgOr409(res); if (!cfg) return
+router.get('/libraries', async (req, res) => {
+  const cfg = await cfgOr409(req, res); if (!cfg) return
   try {
     const r = await absJson<any>(cfg, '/api/libraries')
     res.json((r.libraries ?? []).filter((l: any) => l.mediaType === 'book').map((l: any) => ({ id: String(l.id), name: String(l.name) })))
@@ -175,7 +164,7 @@ router.get('/libraries', async (_req, res) => {
 
 // GET /items?library=&q=&page= : livres d'une bibliothèque, ou résultat d'une recherche.
 router.get('/items', async (req, res) => {
-  const cfg = await cfgOr409(res); if (!cfg) return
+  const cfg = await cfgOr409(req, res); if (!cfg) return
   const library = String(req.query.library ?? '')
   if (!library) return res.status(400).json({ error: 'Bibliothèque manquante.' })
   const q = String(req.query.q ?? '').trim()
@@ -200,7 +189,7 @@ router.get('/items', async (req, res) => {
 
 // GET /continue : livres commencés et non finis du profil, le plus récent d'abord.
 router.get('/continue', async (req, res) => {
-  const cfg = await cfgOr409(res); if (!cfg) return
+  const cfg = await cfgOr409(req, res); if (!cfg) return
   const userId = uid(req)
   if (userId == null) return res.json([])
   try {
@@ -222,10 +211,10 @@ router.get('/continue', async (req, res) => {
 
 // GET /items/:id : fiche complète, pistes avec adresses signées, progression du profil.
 router.get('/items/:id', async (req, res) => {
-  const cfg = await cfgOr409(res); if (!cfg) return
+  const cfg = await cfgOr409(req, res); if (!cfg) return
   try {
     const book = await loadBook(cfg, req.params.id)
-    const qs = await signedQuery(book.id)
+    const qs = await signedQuery(book.id, uid(req)!)
     const progress = (await progressMap(uid(req)))[book.id] ?? null
     res.json({
       ...book,
@@ -237,7 +226,7 @@ router.get('/items/:id', async (req, res) => {
 
 // GET /cover/:id : couverture relayée (le navigateur n'a pas le jeton).
 router.get('/cover/:id', async (req, res) => {
-  const cfg = await absConfig()
+  const cfg = await absAnyConfig()
   if (!cfg) return res.status(404).end()
   try {
     const r = await absFetch(cfg, `/api/items/${encodeURIComponent(req.params.id)}/cover?width=400&format=jpeg`)
@@ -250,8 +239,9 @@ router.get('/cover/:id', async (req, res) => {
 
 // GET /stream/:id/:index : piste audio relayée, avec avance rapide (en-tête Range).
 router.get('/stream/:id/:index', async (req, res) => {
-  if (!(await checkSig(req.params.id, req.query))) return res.status(403).json({ error: 'Lien expiré.' })
-  const cfg = await absConfig()
+  const owner = await checkSig(req.params.id, req.query)
+  if (owner == null) return res.status(403).json({ error: 'Lien expiré.' })
+  const cfg = await absConfigFor(owner)
   if (!cfg) return res.status(409).end()
   try {
     const book = await loadBook(cfg, req.params.id)
@@ -283,13 +273,14 @@ function hubBase(req: any): string {
 
 // GET /playlist/:id.m3u?from= : liste de lecture d'un livre en plusieurs fichiers, pour la TV.
 router.get('/playlist/:id.m3u', async (req, res) => {
-  if (!(await checkSig(req.params.id, req.query))) return res.status(403).end()
-  const cfg = await absConfig()
+  const owner = await checkSig(req.params.id, req.query)
+  if (owner == null) return res.status(403).end()
+  const cfg = await absConfigFor(owner)
   if (!cfg) return res.status(409).end()
   try {
     const book = await loadBook(cfg, req.params.id)
     const from = Math.max(0, parseInt(String(req.query.from ?? '0'), 10) || 0)
-    const qs = `exp=${encodeURIComponent(String(req.query.exp))}&sig=${encodeURIComponent(String(req.query.sig))}`
+    const qs = `u=${owner}&exp=${encodeURIComponent(String(req.query.exp))}&sig=${encodeURIComponent(String(req.query.sig))}`
     const lines = ['#EXTM3U']
     for (const t of book.tracks.slice(from)) {
       lines.push(`#EXTINF:${Math.round(t.duration_s)},${book.title} - ${t.title}`)
@@ -305,7 +296,7 @@ router.get('/playlist/:id.m3u', async (req, res) => {
 // PUT /progress/:id { current_s, duration_s, finished? } : enregistre, et pousse vers
 // Audiobookshelf quand le profil est celui du compte relié.
 router.put('/progress/:id', async (req, res) => {
-  const cfg = await cfgOr409(res); if (!cfg) return
+  const cfg = await cfgOr409(req, res); if (!cfg) return
   const userId = uid(req)
   if (userId == null) return res.status(400).json({ error: 'Profil manquant.' })
   const current = Number(req.body?.current_s)
@@ -313,10 +304,10 @@ router.put('/progress/:id', async (req, res) => {
   if (!Number.isFinite(current) || current < 0 || !Number.isFinite(duration) || duration <= 0) return res.status(400).json({ error: 'Position invalide.' })
   const finished = req.body?.finished === true || current >= duration - 20
   try {
-    const cached = bookCache.get(req.params.id)?.book
+    const cached = bookCache.get(`${cfg.api_key}:${req.params.id}`)?.book
     await upsertProgress(userId, req.params.id, { current_s: Math.min(current, duration), duration_s: duration, finished, title: cached?.title, author: cached?.author })
     let synced = false
-    if (await profileIsAbsAccount(cfg, userId)) {
+    {
       try {
         const r = await absFetch(cfg, `/api/me/progress/${encodeURIComponent(req.params.id)}`, {
           method: 'PATCH',
@@ -334,7 +325,7 @@ router.put('/progress/:id', async (req, res) => {
 // POST /items/:id/play { device_id, from_start? } : envoie le livre à l'agent de l'appareil,
 // qui l'ouvre dans son lecteur de flux à la position du profil.
 router.post('/items/:id/play', async (req, res) => {
-  const cfg = await cfgOr409(res); if (!cfg) return
+  const cfg = await cfgOr409(req, res); if (!cfg) return
   const deviceId = String(req.body?.device_id ?? '')
   if (!deviceId) return res.status(400).json({ error: 'Choisis d\'abord un appareil.' })
   try {
@@ -346,7 +337,7 @@ router.post('/items/:id/play', async (req, res) => {
     let idx = 0
     for (const t of book.tracks) if (pos >= t.start_s) idx = t.index
     const within = Math.max(0, pos - book.tracks[idx].start_s)
-    const qs = await signedQuery(book.id)
+    const qs = await signedQuery(book.id, uid(req)!)
     const base = hubBase(req)
     const single = book.tracks.length === 1
     const stream_url = single

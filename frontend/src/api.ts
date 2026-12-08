@@ -42,6 +42,8 @@ export interface AdminModule {
   id: string; label: string; description: string; family: string; icon: string; route: string
   legacy: boolean; settings_link: string | null; fields: ModuleField[]
   enabled: boolean | null; configured: boolean | null; config: Record<string, string | boolean>; testable: boolean
+  profile_fields: ModuleField[]; profile_help: string | null
+  profiles: { user_id: number; name: string; configured: boolean; account: string | null }[]
 }
 
 // ── Livres audio (module Audiobookshelf) ─────────────────────────────────────
@@ -989,6 +991,8 @@ export const api = {
     save: (id: string, input: Record<string, string>) => put<{ ok: boolean; enabled: boolean }>(`/modules/${id}/config`, input),
     setEnabled: (id: string, enabled: boolean) => put<{ ok: boolean }>(`/modules/${id}/enabled`, { enabled }),
     reset: (id: string) => del<{ ok: boolean }>(`/modules/${id}/config`),
+    saveProfile: (id: string, userId: number, input: Record<string, string>) => put<{ ok: boolean; account: string }>(`/modules/${id}/profile/${userId}`, input),
+    resetProfile: (id: string, userId: number) => del<{ ok: boolean }>(`/modules/${id}/profile/${userId}`),
   },
   abs: {
     libraries: () => get<{ id: string; name: string }[]>('/audiobookshelf/libraries'),

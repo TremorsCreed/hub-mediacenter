@@ -130,6 +130,8 @@ const zodMessage = (e: z.ZodError) => e.issues[0]?.message || 'Données invalide
 // gardé mais détaché (journal de lecture des appareils).
 const OWNED: { table: string; column: string; label: string; mode: 'purge' | 'detach' }[] = [
   { table: 'favorites', column: 'user_id', label: 'favoris', mode: 'purge' },
+  { table: 'abs_progress', column: 'user_id', label: 'livres audio en cours', mode: 'purge' },
+  { table: 'module_profile_config', column: 'user_id', label: 'clés de modules', mode: 'purge' },
   { table: 'playlists', column: 'owner_user_id', label: 'playlists', mode: 'purge' },
   { table: 'watched', column: 'user_id', label: 'titres marqués vus', mode: 'purge' },
   { table: 'watch_history', column: 'user_id', label: 'lectures dans l\'historique', mode: 'purge' },

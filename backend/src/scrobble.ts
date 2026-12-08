@@ -84,7 +84,8 @@ async function scrobble(action: 'start' | 'pause' | 'stop', st: ActiveScrobble):
     const r = await traktFetch(st.userId, `/scrobble/${action}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     })
-    console.log(`[trakt] scrobble ${action} rk=${st.ratingKey} ${st.progress}% user=${st.userId} -> ${r.status}`)
+    const why = r.ok ? '' : ` ${(await r.text().catch(() => '')).slice(0, 300)}`
+    console.log(`[trakt] scrobble ${action} rk=${st.ratingKey} ${st.progress}% user=${st.userId} -> ${r.status}${why}`)
   } catch (e: any) {
     console.error('[trakt] scrobble error:', e.message)
   }
@@ -196,7 +197,8 @@ async function jfScrobble(action: 'start' | 'pause' | 'stop', st: JfScrobble): P
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...st.body, progress: st.progress }),
     })
-    console.log(`[trakt] scrobble jellyfin ${action} item=${st.itemId} ${st.progress}% user=${st.userId} -> ${r.status}`)
+    const why = r.ok ? '' : ` ${(await r.text().catch(() => '')).slice(0, 300)}`
+    console.log(`[trakt] scrobble jellyfin ${action} item=${st.itemId} ${st.progress}% user=${st.userId} -> ${r.status}${why}`)
   } catch (e: any) {
     console.error('[trakt] scrobble jellyfin error:', e.message)
   }

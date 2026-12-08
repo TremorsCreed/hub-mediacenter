@@ -79,6 +79,7 @@ function traktBody(m: any, progress: number): any {
 }
 
 async function scrobble(action: 'start' | 'pause' | 'stop', st: ActiveScrobble): Promise<void> {
+  if (action === 'pause' && st.progress >= 80) return // voir jfScrobble
   try {
     const body = traktBody(st.meta, st.progress)
     const r = await traktFetch(st.userId, `/scrobble/${action}`, {
@@ -192,6 +193,9 @@ async function jfTraktBody(sess: JfSession, itemId: string): Promise<any | null>
 }
 
 async function jfScrobble(action: 'start' | 'pause' | 'stop', st: JfScrobble): Promise<void> {
+  // Trakt refuse une pause au-delà de 80 % (422 progress_too_high) : on ne l'envoie
+  // pas, le stop final (>= 80 %) marquera l'élément comme vu.
+  if (action === 'pause' && st.progress >= 80) return
   try {
     const r = await traktFetch(st.userId, `/scrobble/${action}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

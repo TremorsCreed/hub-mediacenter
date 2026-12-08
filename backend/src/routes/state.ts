@@ -5,6 +5,7 @@ import { isConnected, mediaStates, getPendingAutoplay, lastCatalog } from '../ws
 import { getSession } from '../frontstation'
 import { isValidAdminToken } from '../auth'
 import { getXtreamCred, xtreamCall } from './iptv'
+import { isJellyfinId, jellyfinConfigured, jfProgress, jfUserIdForHubUser, jfSessionForIp, jfItem, jfPrimary } from '../jellyfin'
 import { normalizeTitle, findIptvVodMatch, getSeriesList } from '../iptvVodCache'
 
 // Deux titres désignent-ils le même média ? (normalisés : minuscules, sans préfixe de
@@ -150,12 +151,14 @@ router.get('/now/:deviceId', async (req, res) => {
 // Plex garde le viewOffset à jour. Un seul appel batch /library/metadata/{a,b,c}.
 async function fetchPlexProgress(ratingKeys: string[]): Promise<Record<string, { viewOffset: number; duration: number }>> {
   const out: Record<string, { viewOffset: number; duration: number }> = {}
-  const ids = [...new Set(ratingKeys.filter(Boolean))]
+  // Identifiants Jellyfin exclus : ils sont lus chez Jellyfin (jfProgress).
+  const ids = [...new Set(ratingKeys.filter(k => k && !isJellyfinId(k)))]
   if (!ids.length) return out
   try {
     const { rows: pc } = await db.execute('SELECT auth_token, server_url FROM plex_config WHERE id = 1')
     const cfg = pc[0] as any
     if (!cfg?.auth_token || !cfg?.server_url) return out
+    if (!ids.length) return out
     const r = await fetch(`${cfg.server_url}/library/metadata/${ids.join(',')}?X-Plex-Token=${cfg.auth_token}`,
       { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(5000) as any })
     if (!r.ok) return out
@@ -181,13 +184,25 @@ router.get('/progress', async (req, res) => {
   // APRÈS enrichissement.
   const { rows } = await db.execute(`
     SELECT media_key, catalog_id, app, title, thumb, plex_id, iptv_stream_id, iptv_type, iptv_ext,
-           package, media_uri, media_id, next_up, position, duration, updated_at
+           package, media_uri, media_id, next_up, position, duration, updated_at, user_id
     FROM playback_progress
     WHERE seekable = 1 AND iptv_type IS DISTINCT FROM 'live'
     ORDER BY updated_at DESC
     LIMIT 300
   `)
   const plexMeta = await fetchPlexProgress((rows as any[]).map(r => r.plex_id).filter(Boolean).map(String))
+  // Jellyfin : position de l'utilisateur Jellyfin du profil qui a lancé (repli : admin).
+  if (jellyfinConfigured()) {
+    const byUser = new Map<string, string[]>()
+    for (const r of rows as any[]) {
+      if (!isJellyfinId(r.plex_id)) continue
+      const uid = await jfUserIdForHubUser(r.user_id ?? null).catch(() => null)
+      if (!uid) continue
+      if (!byUser.has(uid)) byUser.set(uid, [])
+      byUser.get(uid)!.push(String(r.plex_id))
+    }
+    for (const [uid, ids] of byUser) Object.assign(plexMeta, await jfProgress(uid, ids))
+  }
   const enriched = (rows as any[]).map(r => {
     const m = r.plex_id ? plexMeta[String(r.plex_id)] : undefined
     return m ? { ...r, position: m.viewOffset, duration: m.duration } : r
@@ -233,7 +248,15 @@ router.get('/now-meta/:deviceId', async (req, res) => {
   //   titre échoue. On demande au serveur Plex ce que ce device joue réellement
   //   (/status/sessions, source de vérité), avec repli sur le catalog_id lancé par le Hub.
   if (!catId) {
-    const isPlex = cur.app === 'plex' || /plex/i.test(cur.package || '')
+    const isJf = /jellyfin/i.test(cur.package || '') || cur.app === 'jellyfin'
+    if (isJf && jellyfinConfigured()) {
+      // Ce que la session Jellyfin de l'appareil joue réellement (source de vérité).
+      const { rows: dc } = await db.execute({ sql: 'SELECT ip FROM devices WHERE id = ?', args: [deviceId] })
+      const ip = (dc[0] as any)?.ip as string | undefined
+      const sess = ip ? await jfSessionForIp(ip).catch(() => null) : null
+      if (sess?.NowPlayingItem?.Id) catId = `plex:${sess.NowPlayingItem.Id}`
+    }
+    const isPlex = !catId && (cur.app === 'plex' || /plex/i.test(cur.package || ''))
     if (isPlex) {
       const rk = await plexSessionRatingKey(deviceId)
       if (rk) catId = `plex:${rk}`
@@ -252,6 +275,23 @@ router.get('/now-meta/:deviceId', async (req, res) => {
   }
   if (!catId) return res.json(null)
   try {
+    if (catId.startsWith('plex:') && isJellyfinId(catId.slice(5)) && jellyfinConfigured()) {
+      const id = catId.slice(5)
+      const m = await jfItem(await jfUserIdForHubUser((req as any).userId ?? null), id)
+      const people = (k: string) => (m.People ?? []).filter((p: any) => p.Type === k).map((p: any) => p.Name)
+      return res.json({
+        source: 'jellyfin',
+        app: 'plex', ref_id: id, ref_type: m.Type === 'Episode' ? 'episode' : m.Type === 'Series' ? 'show' : 'movie',
+        title: m.Type === 'Episode' && m.SeriesName ? `${m.SeriesName} - S${m.ParentIndexNumber}E${m.IndexNumber} ${m.Name}` : (m.Name || undefined),
+        thumb: jfPrimary(m),
+        plot: m.Overview || undefined,
+        genre: (m.Genres ?? []).slice(0, 4).join(', ') || undefined,
+        cast: people('Actor').slice(0, 5).join(', ') || undefined,
+        director: people('Director').join(', ') || undefined,
+        year: m.ProductionYear || undefined,
+        rating: m.CommunityRating || undefined,
+      })
+    }
     if (catId.startsWith('plex:')) {
       const rk = catId.slice(5)
       const { rows: pc } = await db.execute('SELECT auth_token, server_url FROM plex_config WHERE id = 1')

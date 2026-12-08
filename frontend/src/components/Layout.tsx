@@ -19,7 +19,7 @@ const fmtBuild = (iso?: string) => (iso ? iso.slice(5, 16).replace('T', ' ') : '
 const CATALOGS: { key: CatalogKey; label: string; to: string; icon: typeof Compass }[] = [
   { key: 'discover', label: 'Discover', to: '/catalog/discover', icon: Compass },
   { key: 'iptv', label: 'IPTV', to: '/catalog/iptv', icon: Radio },
-  { key: 'plex', label: 'Plex', to: '/catalog/plex', icon: Film },
+  { key: 'plex', label: 'Jellyfin', to: '/catalog/plex', icon: Film },
   { key: 'launchbox', label: 'LaunchBox', to: '/catalog/launchbox', icon: Gamepad2 },
   { key: 'games', label: 'Jeux', to: '/catalog/games', icon: Joystick },
 ]
@@ -61,10 +61,12 @@ export default function Layout() {
   const refreshModules = useCallback(() => {
     Promise.all([
       api.plex.status().catch(() => ({ connected: false })),
+      api.plex.plexStatus().catch(() => ({ connected: false })),
       api.iptv.credentials().catch(() => []),
       fetch('/api/launchbox/platforms').then(r => r.json()).catch(() => []),
-    ]).then(([plex, iptv, lbPlatforms]) => {
-      setModules({ plex: plex.connected, iptv: iptv.length > 0, discover: plex.connected, launchbox: lbPlatforms.length > 0, games: true })
+    ]).then(([plex, plexAccount, iptv, lbPlatforms]) => {
+      // plex = médiathèque Jellyfin ; Découvertes s'appuie encore sur le compte Plex.
+      setModules({ plex: plex.connected, iptv: iptv.length > 0, discover: plexAccount.connected, launchbox: lbPlatforms.length > 0, games: true })
     })
   }, [])
 

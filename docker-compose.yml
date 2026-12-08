@@ -20,6 +20,12 @@ services:
       # TMDB_API_KEY : jaquettes de repli retrouvees par titre (/api/artwork). Sans
       # elle, le Hub se rabat sur une vignette generee, sans rien casser.
       - TMDB_API_KEY=${TMDB_API_KEY:-}
+      # Jellyfin (remplace Plex depuis 2026-12) : catalogue, Reprendre par utilisateur
+      # et pilotage des TV par l'API Sessions. Cle API dans la stack Portainer.
+      - JELLYFIN_URL=${JELLYFIN_URL:-http://192.168.1.15:8096}
+      - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
+      # Seul serveur IPTV autorise : Dispatcharr (une seule connexion au fournisseur).
+      - IPTV_ALLOWED_HOSTS=${IPTV_ALLOWED_HOSTS:-192.168.1.15:9191}
     volumes:
       - hub_data:/data
       - hub_adb:/root/.android      # clé adb du backend (persistée → 1 autorisation/device)

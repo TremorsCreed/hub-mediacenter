@@ -318,7 +318,7 @@ export default function Plex() {
       <div className="h-full flex items-center justify-center">
         <div className="flex flex-col items-center gap-3 text-zinc-500">
           <AlertCircle size={32} />
-          <div className="text-sm">Plex n'est pas connecté.</div>
+          <div className="text-sm">Jellyfin n'est pas configuré (clé API absente côté serveur).</div>
           <a href="/admin/settings" className="text-amber-400 hover:text-amber-300 text-sm underline">Aller dans Settings</a>
         </div>
       </div>
@@ -367,7 +367,7 @@ export default function Plex() {
         <div className="h-[53px] shrink-0 border-b border-zinc-800 flex items-center px-3">
           {sectionsCollapsed
             ? <Library size={16} strokeWidth={1.8} className="mx-auto text-zinc-500" />
-            : <span className="text-sm font-semibold text-white truncate">Plex</span>
+            : <span className="text-sm font-semibold text-white truncate">Jellyfin</span>
           }
         </div>
         {sectionsList(sectionsCollapsed)}
@@ -383,7 +383,7 @@ export default function Plex() {
       </aside>
 
       {/* Sheet sections (mobile) */}
-      <MobileSheet open={sheetOpen} onClose={() => setSheetOpen(false)} title="Bibliothèques Plex">
+      <MobileSheet open={sheetOpen} onClose={() => setSheetOpen(false)} title="Médiathèques Jellyfin">
         {sectionsList(false)}
       </MobileSheet>
 

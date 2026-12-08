@@ -14,7 +14,7 @@ export default function Settings() {
   const [iptvSaved, setIptvSaved] = useState(false)
 
   const loadStatus = async () => {
-    const s = await api.plex.status()
+    const s = await api.plex.plexStatus()
     setStatus(s)
   }
 

@@ -8,7 +8,7 @@ export interface AppMeta { package: string; label: string; has_icon: boolean; ha
 
 // Labels courts que l'agent envoie déjà pour les apps qu'il connaît (packageToAppLabel).
 const SHORT_LABEL: Record<string, string> = {
-  plex: 'Plex', youtube: 'YouTube', netflix: 'Netflix', tivimate: 'TiviMate', vlc: 'VLC',
+  plex: 'Jellyfin', youtube: 'YouTube', netflix: 'Netflix', tivimate: 'TiviMate', vlc: 'VLC',
   justplayer: 'Just Player', mxplayer: 'MX Player', spotify: 'Spotify', disney: 'Disney+',
   kodi: 'Kodi', iptv: 'IPTV', app: 'App',
 }

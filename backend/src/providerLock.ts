@@ -16,7 +16,25 @@ function normKey(serverOrUrl: string): string {
   return String(serverOrUrl ?? '').replace(/\/+$/, '').trim().toLowerCase()
 }
 
+// Règle absolue (2026-12) : le Hub ne parle JAMAIS directement au fournisseur IPTV.
+// Tout passe par Dispatcharr, qui garantit une seule connexion au fournisseur (au-delà :
+// bannissement, 5 bans = ligne bloquée). Seuls les hôtes de IPTV_ALLOWED_HOSTS
+// (« hôte:port », séparés par des virgules) sont autorisés, API comme flux.
+const ALLOWED_HOSTS = (process.env.IPTV_ALLOWED_HOSTS || '192.168.1.15:9191')
+  .split(',').map(h => h.trim().toLowerCase()).filter(Boolean)
+
+export function isAllowedIptvServer(serverOrUrl: string): boolean {
+  try {
+    const u = new URL(String(serverOrUrl ?? '').trim())
+    const host = `${u.hostname}:${u.port || (u.protocol === 'https:' ? '443' : '80')}`.toLowerCase()
+    return ALLOWED_HOSTS.includes(host)
+  } catch { return false }
+}
+
 export function withProviderLock<T>(serverOrUrl: string, fn: () => Promise<T>): Promise<T> {
+  if (!isAllowedIptvServer(serverOrUrl)) {
+    return Promise.reject(new Error('serveur IPTV refusé : seul Dispatcharr est autorisé'))
+  }
   const k = normKey(serverOrUrl)
   const prev = locks.get(k) ?? Promise.resolve()
   const run = prev.then(fn, fn)  // s'exécute après le précédent (succès comme échec)

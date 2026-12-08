@@ -1,4 +1,4 @@
-<#
+﻿<#
   redeploy-portainer.ps1 — Redéploiement fiable de la stack Hub MediaCenter (#30) sur Portainer.
 
   POURQUOI CE SCRIPT EXISTE :
@@ -44,6 +44,10 @@ $portainerPwd = Get-Secret 'PORTAINER_ADMIN_PASS'
 # Jaquettes de repli (/api/artwork). Range sous TMDB_API_TOKEN dans .secrets.txt ;
 # le backend lit TMDB_API_KEY. Absente, le Hub sert une vignette generee.
 $tmdbKey      = Get-OptionalSecret 'TMDB_API_TOKEN'
+# Jellyfin : catalogue + pilotage des TV. Absente, la mediatheque du Hub est vide.
+$jellyfinKey  = Get-OptionalSecret 'JELLYFIN_API_KEY'
+$jellyfinUrl  = Get-OptionalSecret 'JELLYFIN_URL'
+if (-not $jellyfinUrl) { $jellyfinUrl = 'http://192.168.1.15:8096' }
 
 # Env COMPLET du stack — ne JAMAIS en omettre une (sinon wipe → crash-loop)
 $env4 = @(
@@ -52,6 +56,8 @@ $env4 = @(
   @{ name = 'TRAKT_CLIENT_ID';     value = $traktId }
   @{ name = 'TRAKT_CLIENT_SECRET'; value = $traktSecret }
   @{ name = 'TMDB_API_KEY';        value = $tmdbKey }
+  @{ name = 'JELLYFIN_URL';        value = $jellyfinUrl }
+  @{ name = 'JELLYFIN_API_KEY';    value = $jellyfinKey }
 )
 
 Write-Host '== Auth Portainer ==' -ForegroundColor Cyan

@@ -12,6 +12,7 @@ import stateRouter from './routes/state'
 import zaparooRouter from './routes/zaparoo'
 import configRouter from './routes/config'
 import plexRouter from './routes/plex'
+import jellyfinRouter from './routes/jellyfin'
 import credentialsRouter from './routes/credentials'
 import iptvRouter from './routes/iptv'
 import controlRouter from './routes/control'
@@ -71,6 +72,7 @@ app.use('/api/play', playRouter)
 app.use('/api/state', stateRouter)
 app.use('/api/zaparoo', zaparooRouter)
 app.use('/api/plex', plexRouter)
+app.use('/api/jellyfin', jellyfinRouter)
 app.use('/api/credentials', requireAdmin, credentialsRouter)
 app.use('/api/iptv', iptvRouter)
 app.use('/api/control', controlRouter)

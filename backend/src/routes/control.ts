@@ -3,6 +3,7 @@ import { sendControl, isConnected } from '../ws'
 import { db } from '../db'
 import { notifyOverlay, hideOverlay } from '../notify'
 import { adb, ensureReady } from './discover'
+import { jellyfinConfigured, jfSessionForIp, jfPlaystate } from '../jellyfin'
 
 const router = Router()
 
@@ -50,7 +51,23 @@ router.post('/:deviceId/:action', async (req, res) => {
     extra = { level }
   }
 
-  const ok = sendControl(deviceId, action, extra)
+  // Lecture Jellyfin sur cet appareil : ordre par l'API Sessions (Playstate), plus
+  // fiable que la MediaSession. Le volume reste à l'agent.
+  const JF_CMDS: Record<string, string> = {
+    play_pause: 'PlayPause', play: 'Unpause', pause: 'Pause', stop: 'Stop',
+    next: 'NextTrack', previous: 'PreviousTrack', seek: 'Seek',
+  }
+  let ok = false
+  if (JF_CMDS[action] && jellyfinConfigured()) {
+    const { rows: ipRows } = await db.execute({ sql: 'SELECT ip FROM devices WHERE id = ?', args: [deviceId] })
+    const ip = (ipRows[0] as any)?.ip as string | undefined
+    const sess = ip ? await jfSessionForIp(ip).catch(() => null) : null
+    if (sess?.NowPlayingItem) {
+      ok = await jfPlaystate(sess.Id, JF_CMDS[action], action === 'seek' ? Number(extra?.position) : undefined).catch(() => false)
+      if (ok) console.log(`[control] jellyfin ${JF_CMDS[action]} → ${sess.DeviceName}`)
+    }
+  }
+  if (!ok) ok = sendControl(deviceId, action, extra)
   if (!ok) return res.status(503).json({ error: 'failed to send control to device' })
 
   const overlayLabels: Record<string, string> = {

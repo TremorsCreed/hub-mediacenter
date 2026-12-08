@@ -1096,14 +1096,17 @@ export const api = {
     imageUrl: (url?: string) => url ? `${BASE}/iptv/image?url=${encodeURIComponent(url)}` : '',
   },
   plex: {
-    status: () => get<{ connected: boolean; server_url: string | null; server_machine_id: string | null }>('/plex/status'),
+    // Médiathèque servie par Jellyfin depuis 2026-12 (mêmes formes que l'ancien /plex).
+    // Le compte Plex (PIN, Découvertes) garde ses routes /plex.
+    status: () => get<{ connected: boolean; server_url: string | null; server_machine_id: string | null }>('/jellyfin/status'),
+    plexStatus: () => get<{ connected: boolean; server_url: string | null; server_machine_id: string | null }>('/plex/status'),
     startPin: () => post<{ id: number; pin: string; auth_url: string }>('/plex/pin', {}),
     pollPin: (id: number) => get<{ done: boolean; server_url?: string }>(`/plex/pin/${id}`),
     disconnect: () => del<{ ok: boolean }>('/plex/token'),
-    sections: () => get<PlexSection[]>('/plex/sections'),
-    onDeck: (limit = 20) => get<PlexOnDeckItem[]>(`/plex/onDeck?limit=${limit}`),
-    show: (ratingKey: string) => get<PlexShowDetail>(`/plex/show/${ratingKey}`),
-    movieInfo: (ratingKey: string) => get<PlexMovieInfo>(`/plex/movie/${ratingKey}`),
+    sections: () => get<PlexSection[]>('/jellyfin/sections'),
+    onDeck: (limit = 20) => get<PlexOnDeckItem[]>(`/jellyfin/onDeck?limit=${limit}`),
+    show: (ratingKey: string) => get<PlexShowDetail>(`/jellyfin/show/${ratingKey}`),
+    movieInfo: (ratingKey: string) => get<PlexMovieInfo>(`/jellyfin/movie/${ratingKey}`),
     discoverSearch: (q: string) => get<DiscoverItem[]>(`/plex/discover/search?q=${encodeURIComponent(q)}`),
     discoverAvailabilities: (ratingKey: string, title?: string, year?: number) => {
       const p = new URLSearchParams()
@@ -1119,9 +1122,13 @@ export const api = {
       if (opts.size !== undefined) p.set('size', String(opts.size))
       if (opts.sort) p.set('sort', opts.sort)
       if (opts.search) p.set('search', opts.search)
-      return get<{ total: number; start: number; size: number; items: PlexItem[] }>(`/plex/sections/${id}/all?${p}`)
+      return get<{ total: number; start: number; size: number; items: PlexItem[] }>(`/jellyfin/sections/${id}/all?${p}`)
     },
-    imageUrl: (path?: string) => path ? `${BASE}/plex/image?path=${encodeURIComponent(path)}` : '',
+    // Chemins Jellyfin (/Items/...) ou anciens chemins Plex (/library/...) encore
+    // stockés dans les favoris et playlists.
+    imageUrl: (path?: string) => !path ? ''
+      : path.startsWith('/Items/') ? `${BASE}/jellyfin/image?path=${encodeURIComponent(path)}`
+      : `${BASE}/plex/image?path=${encodeURIComponent(path)}`,
   },
   llm: {
     // Le backend renvoie { active_provider, providers: [...] } (un objet) : on le

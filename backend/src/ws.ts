@@ -1,4 +1,5 @@
 import { WebSocketServer, WebSocket } from 'ws'
+import { isAllowedIptvServer } from './providerLock'
 import { resolveQuit } from './frontstation'
 import { IncomingMessage, Server } from 'http'
 import { db } from './db'
@@ -218,6 +219,12 @@ async function handleAgentMessage(device_id: string, msg: WsMessage) {
             source = `auto credential#${c.id}`
           }
         }
+      }
+      // Jamais d'identifiants d'un serveur IPTV hors Dispatcharr vers les agents.
+      if (xtream.xtream_server && !isAllowedIptvServer(xtream.xtream_server)) {
+        console.warn('[ws] config xtream ignorée : serveur hors Dispatcharr')
+        xtream = { xtream_server: '', xtream_user: '', xtream_pass: '', xtream_ext: 'ts' }
+        source = 'refusé'
       }
       agents.get(device_id)?.ws.send(JSON.stringify({
         type: 'config',

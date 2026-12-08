@@ -9,6 +9,12 @@ import { spotifyFetch, MAISON_USER_ID } from './spotify'
 import { notifyOverlay, notifyOverlayPlayer, hideOverlay } from '../notify'
 import { resolveStream, reresolveStream, findCredForVodStream, type WorkIdentity } from '../resolver'
 import { withProviderLock } from '../providerLock'
+import { isAllowedIptvServer } from '../providerLock'
+import { adb } from './discover'
+import {
+  JF_PACKAGE, isJellyfinId, jellyfinConfigured, mapLegacyPlexId, jfSessionForIp, jfPlayOnSession,
+  jfItem, jfUserIdForHubUser, ticksToMs, type JfSession,
+} from '../jellyfin'
 
 // Résout l'extension réelle d'une VOD via get_vod_info, de façon FIABLE — c.-à-d. en
 // distinguant 3 cas, pour décider AVANT de lancer le flux sur le device :
@@ -94,6 +100,11 @@ async function buildIptvStreamUrl(
   // Sanitize : protège contre les espaces parasites dans les credentials saisis
   server = server.trim(); user = user.trim(); pass = pass.trim(); ext = ext.trim()
   if (!server || !user || !pass) return null
+  // Règle absolue : aucun flux IPTV hors Dispatcharr (une seule connexion au fournisseur).
+  if (!isAllowedIptvServer(server)) {
+    console.warn(`[iptv] serveur refusé (hors Dispatcharr) : ${server.replace(/\/\/.*@/, '//')}`)
+    return null
+  }
   const base = server.replace(/\/+$/, '')
 
   let url: string
@@ -241,6 +252,8 @@ const PlaySchema = z.object({
   catalog_id: z.string().optional(),
   ean: z.string().optional(),
   plex_id: z.string().optional(),
+  // Alias explicite : un identifiant Jellyfin peut aussi arriver dans plex_id (32 hex).
+  jellyfin_id: z.string().nullable().optional().transform(v => v ?? undefined),
   iptv_stream_id: z.string().optional(),
   iptv_type: z.enum(['live', 'vod', 'series']).optional(),
   // nullable→undefined : les items de playlist envoient null pour les champs vides
@@ -313,8 +326,9 @@ function buildImageUrl(req: any, thumb: string | undefined, app: string): string
   if (!thumb) return undefined
   // Idempotence : un thumb déjà proxifié (persisté dans playback_state/playback_progress,
   // réutilisé lors d'un transfert) ne doit pas être re-proxifié en boucle.
-  if (thumb.includes('/api/iptv/image') || thumb.includes('/api/plex/image')) return thumb
+  if (thumb.includes('/api/iptv/image') || thumb.includes('/api/plex/image') || thumb.includes('/api/jellyfin/image')) return thumb
   const base = getBackendBaseUrl(req)
+  if (thumb.startsWith('/Items/')) return `${base}/api/jellyfin/image?path=${encodeURIComponent(thumb)}`
   if (/^https?:\/\//.test(thumb)) {
     // URL absolue (logo IPTV) → on passe par le proxy /api/iptv/image qui suit le mixed-content
     return `${base}/api/iptv/image?url=${encodeURIComponent(thumb)}`
@@ -361,15 +375,158 @@ async function upsertProgressOnLaunch(mediaKey: string, f: {
 
 type PlayResult = { status: number; body: any }
 
+// ── Lancement Jellyfin ────────────────────────────────────────────────────────
+// 1. Session Jellyfin de l'appareil (par IP). Absente = appli fermée ou en
+//    arrière-plan : on la réveille (agent du Hub, puis ADB en secours) et on attend
+//    que la session réapparaisse (~1,5 s mesuré sur la Shield).
+// 2. POST /Sessions/{id}/Playing (PlayNow) avec la position de reprise.
+// 3. Vérification : l'appli peut accepter l'ordre (204) sans démarrer (vu sur la
+//    Shield juste après un arrêt). Sans lecture au bout de quelques secondes, on
+//    réveille de nouveau et on renvoie l'ordre une fois.
+// L'identifiant de session change quand l'appli redémarre : jamais de cache.
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+async function waitJfSession(ip: string, maxMs: number): Promise<JfSession | null> {
+  const t0 = Date.now()
+  while (Date.now() - t0 < maxMs) {
+    const s = await jfSessionForIp(ip).catch(() => null)
+    if (s) return s
+    await sleep(500)
+  }
+  return null
+}
+
+async function wakeJellyfin(deviceId: string, ip: string, viaAdb: boolean): Promise<void> {
+  if (!viaAdb && isConnected(deviceId)) {
+    sendPlayCommand(deviceId, { type: 'play', catalog_id: `app:${JF_PACKAGE}`, app: 'app', title: 'Jellyfin', package: JF_PACKAGE, requester: 'manual' } as WsPlayCommand)
+    return
+  }
+  const serial = `${ip}:5555`
+  await adb(['connect', serial], 8000)
+  await adb(['-s', serial, 'shell', 'monkey', '-p', JF_PACKAGE, '-c', 'android.intent.category.LEANBACK_LAUNCHER', '1'], 10000)
+}
+
+// Session réveillée si besoin. Agent d'abord (instantané), ADB si rien ne vient.
+async function ensureJfSession(deviceId: string, ip: string, force = false): Promise<JfSession | null> {
+  if (!force) {
+    const s = await jfSessionForIp(ip).catch(() => null)
+    if (s) return s
+  }
+  await wakeJellyfin(deviceId, ip, false)
+  let s = await waitJfSession(ip, 5000)
+  if (!s) {
+    console.log('[jellyfin] pas de session après réveil par l\'agent, essai ADB')
+    await wakeJellyfin(deviceId, ip, true)
+    s = await waitJfSession(ip, 8000)
+  }
+  // Laisse l'appli finir d'ouvrir son écran avant l'ordre (sinon il peut se perdre).
+  if (s) await sleep(1500)
+  return s
+}
+
+async function waitJfPlaying(ip: string, jfId: string, maxMs: number): Promise<JfSession | null> {
+  const t0 = Date.now()
+  while (Date.now() - t0 < maxMs) {
+    await sleep(1000)
+    const s = await jfSessionForIp(ip).catch(() => null)
+    if (s?.NowPlayingItem?.Id === jfId) return s
+  }
+  return null
+}
+
+async function jellyfinLaunch(o: {
+  deviceId: string; jfId: string; entry: CatalogEntry; userId: number | null; req: any; thumb?: string
+  requester: string; resume?: boolean; resumePositionMs?: number; upNext?: any[]
+}): Promise<PlayResult> {
+  const { deviceId, jfId, entry, userId, req } = o
+  const { rows: devRows } = await db.execute({ sql: 'SELECT ip FROM devices WHERE id = ?', args: [deviceId] })
+  const ip = (devRows[0] as any)?.ip as string | undefined
+  if (!ip) return { status: 404, body: { error: 'IP de l\'appareil inconnue' } }
+
+  // Jellyfin enchaîne lui-même la file (PlayNow avec plusieurs éléments) : la file
+  // d'autoplay du Hub est vidée pour ne pas relancer l'épisode suivant une 2e fois.
+  setUpNext(deviceId, undefined, userId, 0)
+  const queue = [jfId, ...((o.upNext ?? []).map(u => u?.plex_id).filter(isJellyfinId))].slice(0, 50)
+
+  notifyOverlay(deviceId, { title: 'Hub MediaCenter', message: `Préparation : ${entry.title}`, duration: 3 })
+  const t0 = Date.now()
+  let session = await ensureJfSession(deviceId, ip)
+  if (!session) {
+    return { status: 503, body: {
+      error: 'Jellyfin ne répond pas sur cet appareil. Ouvre l\'appli Jellyfin une fois (compte connecté) puis réessaie.',
+      hint: 'jellyfin_no_session',
+    } }
+  }
+
+  // Position de départ : explicite (transfert « continuer sur… »), sinon la reprise
+  // Jellyfin de l'utilisateur CONNECTÉ SUR LA TV (c'est lui qui enregistrera la suite).
+  let startMs = 0
+  if (o.resumePositionMs != null) startMs = Math.max(0, Math.round(o.resumePositionMs))
+  else if (o.resume) {
+    try {
+      const uid = session.UserId || await jfUserIdForHubUser(userId)
+      const it = await jfItem(uid, jfId, 'Overview')
+      startMs = ticksToMs(it?.UserData?.PlaybackPositionTicks)
+    } catch { /* départ au début */ }
+  }
+
+  let playing: JfSession | null = null
+  for (let attempt = 1; attempt <= 2 && !playing; attempt++) {
+    let code = await jfPlayOnSession(session!.Id, queue, startMs)
+    if (code === 404) {
+      // Session partie entre-temps (appli passée en arrière-plan) : on réveille.
+      session = await ensureJfSession(deviceId, ip, true)
+      if (!session) break
+      code = await jfPlayOnSession(session.Id, queue, startMs)
+    }
+    console.log(`[jellyfin] PlayNow #${attempt} ${entry.title} → ${session?.DeviceName ?? ip} (${session?.UserName ?? '?'}) HTTP ${code}${startMs ? ` à ${Math.floor(startMs / 1000)} s` : ''}`)
+    if (code >= 300) break
+    playing = await waitJfPlaying(ip, jfId, 8000)
+    if (!playing && attempt === 1) {
+      session = await ensureJfSession(deviceId, ip, false)
+      if (!session) break
+    }
+  }
+  if (!playing) {
+    notifyOverlay(deviceId, { title: 'Échec Jellyfin', message: 'La lecture n\'a pas démarré', duration: 5 })
+    return { status: 502, body: { error: 'Jellyfin n\'a pas démarré la lecture sur l\'appareil.', hint: 'jellyfin_play_failed' } }
+  }
+  console.log(`[jellyfin] lecture ok en ${Date.now() - t0} ms : ${entry.title} (${playing.UserName})`)
+
+  const thumbPath = o.thumb && o.thumb.startsWith('/') ? o.thumb : `/Items/${jfId}/Images/Primary`
+  const imageUrl = buildImageUrl(req, thumbPath, 'plex')
+  notifyOverlayPlayer(deviceId, { title: entry.title, message: 'En lecture sur Jellyfin', app_label: 'JELLYFIN', image: imageUrl, image_kind: 'poster' })
+  const catalogId = `plex:${jfId}`
+  await db.execute({
+    sql: `UPDATE playback_state SET status='playing', catalog_id=?, title=?, app='plex', thumb=?, started_at=? WHERE device_id=?`,
+    args: [catalogId, entry.title, imageUrl ?? null, Date.now(), deviceId],
+  })
+  lastCatalog.set(deviceId, { catalog_id: catalogId, title: entry.title, thumb: imageUrl })
+  await upsertProgressOnLaunch(catalogId, {
+    catalogId, app: 'plex', title: entry.title, thumb: imageUrl ?? null,
+    plexId: jfId, position: startMs, seekable: true, deviceId, userId,
+  })
+  await db.execute({
+    sql: `INSERT INTO playback_history (device_id, catalog_id, app, title, started_at, requester, user_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    args: [deviceId, catalogId, 'plex', entry.title, Date.now(), o.requester, userId],
+  })
+  return { status: 200, body: {
+    ok: true, device_id: deviceId, catalog_id: catalogId, title: entry.title, app: 'plex', source: 'jellyfin',
+    jellyfin_user: playing.UserName ?? null,
+  } }
+}
+
 // Cœur du lancement, réutilisable : appelé par POST /play (requête utilisateur) et par
 // POST /play/transfer (« continuer sur… »). Retourne { status, body } au lieu d'écrire
 // la réponse, pour que les deux routes décident du code HTTP.
 async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, req: any): Promise<PlayResult> {
-  const { query, catalog_id, ean, plex_id, iptv_stream_id, spotify_uri, spotify_device_id, title, resume, resume_position_ms, up_next, series_duration_ms, device_id, app, requester,
+  const { query, catalog_id, ean, iptv_stream_id, spotify_uri, spotify_device_id, title, resume, resume_position_ms, up_next, series_duration_ms, device_id, app, requester,
     work_id, tmdb_id, imdb_id, year, iptv_season, iptv_episode, preferred_lang } = input
   // Mutables : le fallback historique (catalog_id synthetique introuvable en catalog)
   // peut reconstituer ces champs depuis playback_progress avant la resolution.
   let { iptv_type, iptv_ext, external_url, external_platform, thumb, target_package, media_uri, media_id } = input
+  const plex_id = input.jellyfin_id || input.plex_id
 
   // 0. Spotify : flux à part — contrôle Spotify Connect via Web API, pas le catalogue
   //    ni l'agent WS. Le token « suit le profil actif » : on lit avec le compte du
@@ -524,7 +681,7 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
   // 3. Resolve app
   const { rows: devRows } = await db.execute({ sql: 'SELECT capabilities FROM devices WHERE id = ?', args: [target_device_id] })
   const caps = JSON.parse(devRows[0].capabilities as string)
-  let resolved_app: AppId = app as AppId
+  let resolved_app: AppId = (app === 'jellyfin' ? 'plex' : app) as AppId
   // Reprise générique : la cible est l'app elle-même, aucune capacité à chercher
   // (et surtout pas le repli 'plex', qui enverrait sur le mauvais chemin).
   if (target_package) resolved_app = 'app'
@@ -533,7 +690,23 @@ async function doPlay(input: z.infer<typeof PlaySchema>, userId: number | null, 
     resolved_app = cap?.app ?? 'plex'
   }
 
-  // 4. Plex : Remote Control API directe sur le player (port 32500)
+  // 4a. Médiathèque (Jellyfin) : ordre envoyé à la session Jellyfin de l'appareil.
+  //     Un ancien identifiant Plex (favori, playlist d'avant la bascule) est d'abord
+  //     retrouvé dans Jellyfin. Le chemin Plex (4b) ne sert plus que si Jellyfin n'est
+  //     pas configuré ou ne connaît pas l'élément.
+  if (resolved_app === 'plex' && entry.plex_id && jellyfinConfigured()) {
+    const jfId = isJellyfinId(entry.plex_id) ? entry.plex_id : await mapLegacyPlexId(entry.plex_id, userId)
+    if (jfId) {
+      return jellyfinLaunch({
+        deviceId: target_device_id, jfId, entry, userId, req, thumb, requester,
+        resume, resumePositionMs: resume_position_ms, upNext: up_next as any[] | undefined,
+      })
+    }
+    // Plus de repli sur la télécommande Plex : la nouvelle appli Plex ne l'accepte plus.
+    return { status: 404, body: { error: `« ${entry.title} » est introuvable dans Jellyfin`, hint: 'jellyfin_not_found' } }
+  }
+
+  // 4b. Plex : Remote Control API directe sur le player (port 32500)
   if (resolved_app === 'plex' && entry.plex_id) {
     const { rows: plexRows } = await db.execute('SELECT auth_token, server_url, server_machine_id FROM plex_config WHERE id = 1')
     const plexCfg = plexRows[0] as any

@@ -24,7 +24,7 @@ const RAIL_META: Record<RailId, { label: string }> = {
   apps: { label: 'Applications' },
   favorites: { label: 'Mes favoris' },
   default_playlist: { label: 'Playlist par défaut' },
-  ondeck: { label: 'À suivre sur Plex' },
+  ondeck: { label: 'À suivre sur Jellyfin' },
   quick: { label: 'Accès rapide' },
 }
 const DEFAULT_RAILS: { id: RailId; on: boolean }[] = [
@@ -70,7 +70,7 @@ function fmt(ms: number): string {
 // l'accès rapide disparaît aussi. Les tuiles sans clé (Playlists) restent toujours là.
 const QUICK_TILES: { label: string; to: string; icon: typeof Tv; grad: string; catalog?: CatalogKey }[] = [
   { label: 'IPTV', to: '/catalog/iptv', icon: Radio, grad: 'from-emerald-600/30 to-emerald-900/5', catalog: 'iptv' },
-  { label: 'Plex', to: '/catalog/plex', icon: Film, grad: 'from-amber-600/30 to-amber-900/5', catalog: 'plex' },
+  { label: 'Jellyfin', to: '/catalog/plex', icon: Film, grad: 'from-amber-600/30 to-amber-900/5', catalog: 'plex' },
   { label: 'Jeux', to: '/catalog/launchbox', icon: Gamepad2, grad: 'from-cyan-600/30 to-cyan-900/5', catalog: 'launchbox' },
   { label: 'Découvrir', to: '/catalog/discover', icon: Compass, grad: 'from-violet-600/30 to-violet-900/5', catalog: 'discover' },
   { label: 'Playlists', to: '/playlists', icon: ListMusic, grad: 'from-rose-600/30 to-rose-900/5' },
@@ -78,7 +78,7 @@ const QUICK_TILES: { label: string; to: string; icon: typeof Tv; grad: string; c
 
 const APP_ICON: Record<string, typeof Tv> = { iptv: Radio, plex: Film, launchbox: Gamepad2, catalog: MonitorPlay, companion: Compass }
 // Libellé de la source d'un favori (Plex / IPTV / Jeu …), affiché en badge sur la carte.
-const SOURCE_LABEL: Record<string, string> = { iptv: 'IPTV', plex: 'Plex', launchbox: 'Jeu', catalog: 'Catalogue', companion: 'Fiche' }
+const SOURCE_LABEL: Record<string, string> = { iptv: 'IPTV', plex: 'Jellyfin', launchbox: 'Jeu', catalog: 'Catalogue', companion: 'Fiche' }
 // Nom lisible d'une app repérée via MediaSession. L'agent envoie déjà un label pour
 // les apps qu'il connaît et retombe sur le package brut sinon : on rattrape ici les
 // plus courantes, puis on se contente du dernier segment du package.
@@ -89,6 +89,7 @@ const PKG_LABEL: Record<string, string> = {
   'com.google.android.youtube.tv': 'YouTube',
   'com.google.android.videos': 'Play Films',
   'com.plexapp.android': 'Plex',
+  'org.jellyfin.androidtv': 'Jellyfin',
   'com.spotify.tv.android': 'Spotify',
   'com.zattoo.player': 'Zattoo',
   'ar.tvplayer.tv': 'TiviMate',
@@ -479,7 +480,7 @@ export default function UserDashboard() {
     : heroOnDeck
       ? {
           art: { thumb: heroOnDeck.thumb, app: 'plex', title: heroOnDeck.grandparentTitle ?? heroOnDeck.title, kind: 'series' } as ArtworkRef,
-          kicker: 'À suivre sur Plex',
+          kicker: 'À suivre sur Jellyfin',
           title: `${heroOnDeck.grandparentTitle ?? heroOnDeck.title}${heroOnDeck.parentIndex != null && heroOnDeck.index != null ? ` · S${heroOnDeck.parentIndex}E${heroOnDeck.index}` : ''}`,
           percent: 0, remain: 0, cta: 'Regarder', action: () => onDeckPlay(heroOnDeck),
         }

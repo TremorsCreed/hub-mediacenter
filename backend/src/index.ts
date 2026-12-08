@@ -30,6 +30,7 @@ import companionRouter from './routes/companion'
 import modulesRouter from './routes/modules'
 import audiobookshelfRouter, { initAudiobookshelf } from './routes/audiobookshelf'
 import { initModules } from './modules/registry'
+import { initRomm } from './modules/romm'
 import llmRouter from './routes/llm'
 import settingsRouter from './routes/settings'
 import catalogsRouter from './routes/catalogs'
@@ -104,6 +105,7 @@ async function start() {
   await initDb()
   await loadJellyfinConfig()
   await initModules()
+  await initRomm()
   await initAudiobookshelf()
   // Recharge les sessions admin encore valides (elles survivent ainsi au redéploiement).
   await db.execute({ sql: 'DELETE FROM admin_sessions WHERE expires_at < ?', args: [Date.now()] }).catch(() => {})

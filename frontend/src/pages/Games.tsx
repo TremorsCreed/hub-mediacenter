@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import {
   Gamepad2, Joystick, Search, Play, Loader2, AlertCircle, Library, ChevronLeft, ChevronRight, ChevronDown,
-  X, MonitorPlay, Users, Square, Check, Link2, History, Heart,
+  X, MonitorPlay, Users, Square, Check, Link2, History, Heart, FolderHeart,
 } from 'lucide-react'
 import {
-  api, gameCoverUrl, GameApiError, GameAccount, GamePlatform, GameRom, GameRomDetail, GameTarget, GameRequest,
+  api, gameCoverUrl, GameApiError, GameAccount, GameCollection, GamePlatform, GameRom, GameRomDetail, GameTarget, GameRequest,
 } from '../api'
 import { useUser } from '../UserContext'
 import { usePersistedState } from '../usePersistedState'
@@ -14,6 +14,7 @@ import { PosterSkeletons } from '../components/Skeleton'
 import MobileSheet from '../components/MobileSheet'
 import RommLinkModal from '../components/RommLinkModal'
 import Toast from '../components/Toast'
+import { useModuleLabel } from '../useModules'
 
 const PAGE_SIZE = 48
 
@@ -342,6 +343,10 @@ export default function Games() {
   const [linkOpen, setLinkOpen] = useState(false)
   const [platforms, setPlatforms] = useState<GamePlatform[]>([])
   const [platformId, setPlatformId] = usePersistedState<number>('hub.games.platform', 0) // 0 = toutes
+  // Collections du joueur dans RomM ; 0 = aucune choisie. Console et collection s'excluent.
+  const [collections, setCollections] = useState<GameCollection[]>([])
+  const [collectionId, setCollectionId] = useState(0)
+  const moduleLabel = useModuleLabel('games', 'RomM')
   const [q, setQ] = useState('')
   const [debouncedQ, setDebouncedQ] = useState('')
   const [items, setItems] = useState<GameRom[]>([])
@@ -387,6 +392,7 @@ export default function Games() {
       setPlatforms(p)
       if (platformId && !p.some(x => x.id === platformId)) setPlatformId(0)
     }).catch(e => { if (!handleAccountError(e)) setError((e as Error).message) })
+    api.games.collections().then(c => { setCollections(c); setCollectionId(id => (c.some(x => x.id === id) ? id : 0)) }).catch(() => setCollections([]))
     setRecent(null)
     api.games.recent().then(setRecent).catch(e => { if (!handleAccountError(e)) setRecent([]) })
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -413,7 +419,7 @@ export default function Games() {
     if (!ready) return
     const seq = ++seqRef.current
     setLoading(true); setError(null); setItems([]); setTotal(0); fetchedRef.current = 0
-    api.games.roms({ platform_id: platformId || undefined, q: debouncedQ || undefined, limit: PAGE_SIZE, offset: 0 })
+    api.games.roms({ platform_id: platformId || undefined, collection_id: collectionId || undefined, q: debouncedQ || undefined, limit: PAGE_SIZE, offset: 0 })
       .then(r => {
         if (seq !== seqRef.current) return
         setItems(r.items); setTotal(r.total); fetchedRef.current = r.offset + r.limit
@@ -421,7 +427,7 @@ export default function Games() {
       .catch(e => { if (seq === seqRef.current && !handleAccountError(e)) setError((e as Error).message) })
       .finally(() => { if (seq === seqRef.current) setLoading(false) })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, acctKey, platformId, debouncedQ])
+  }, [ready, acctKey, platformId, collectionId, debouncedQ])
 
   const hasMore = fetchedRef.current < total
   const loadMore = useCallback(() => {
@@ -429,14 +435,14 @@ export default function Games() {
     const seq = seqRef.current
     const offset = fetchedRef.current
     setLoadingMore(true)
-    api.games.roms({ platform_id: platformId || undefined, q: debouncedQ || undefined, limit: PAGE_SIZE, offset })
+    api.games.roms({ platform_id: platformId || undefined, collection_id: collectionId || undefined, q: debouncedQ || undefined, limit: PAGE_SIZE, offset })
       .then(r => {
         if (seq !== seqRef.current) return
         setItems(prev => [...prev, ...r.items]); fetchedRef.current = offset + r.limit
       })
       .catch(() => { /* la prochaine intersection réessaiera */ })
       .finally(() => setLoadingMore(false))
-  }, [loadingMore, loading, total, platformId, debouncedQ])
+  }, [loadingMore, loading, total, platformId, collectionId, debouncedQ])
 
   useEffect(() => {
     const el = sentinelRef.current
@@ -447,17 +453,18 @@ export default function Games() {
   }, [loadMore, ready])
 
   const current = platforms.find(p => p.id === platformId)
+  const currentCollection = collections.find(c => c.id === collectionId)
   // Nom de console distingué par le Hub (Arcade CPS1, CPS2...) plutôt que celui du jeu.
   const platformNames = new Map(platforms.map(p => [p.id, p.name]))
   const named = (g: GameRom): GameRom => ({ ...g, platform_name: (g.platform_id != null && platformNames.get(g.platform_id)) || g.platform_name })
 
   const platformsList = (collapsed: boolean) => (
-    <nav className="flex-1 py-1 overflow-y-auto" aria-label="Consoles">
+    <nav className="flex-1 py-1 overflow-y-auto" aria-label="Consoles et collections">
       {[{ id: 0, name: 'Toutes les consoles', rom_count: 0 }, ...platforms].map(p => {
-        const active = platformId === p.id
+        const active = platformId === p.id && !collectionId
         return (
           <button key={p.id}
-            onClick={() => { setPlatformId(p.id); setPlatSheetOpen(false) }}
+            onClick={() => { setPlatformId(p.id); setCollectionId(0); setPlatSheetOpen(false) }}
             title={collapsed ? p.name : undefined}
             aria-current={active ? 'true' : undefined}
             className={`w-full flex items-center py-3 text-sm transition-colors text-left border-l-2 ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-4'} ${
@@ -469,6 +476,29 @@ export default function Games() {
           </button>
         )
       })}
+      {collections.length > 0 && (
+        <>
+          {collapsed
+            ? <div className="border-t border-border mx-2 my-2" />
+            : <div className="px-4 pt-4 pb-1 text-[10px] uppercase tracking-widest text-zinc-600 font-medium">Collections</div>}
+          {collections.map(c => {
+            const active = collectionId === c.id
+            return (
+              <button key={`c${c.id}`}
+                onClick={() => { setCollectionId(c.id); setPlatformId(0); setPlatSheetOpen(false) }}
+                title={collapsed ? c.name : (c.description || undefined)}
+                aria-current={active ? 'true' : undefined}
+                className={`w-full flex items-center py-3 text-sm transition-colors text-left border-l-2 ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-4'} ${
+                  active ? 'bg-surface-2 text-white border-accent' : 'text-muted hover:text-zinc-200 hover:bg-surface-2/50 border-transparent'
+                }`}>
+                <FolderHeart size={15} strokeWidth={1.8} />
+                {!collapsed && <span className="truncate flex-1">{c.name}</span>}
+                {!collapsed && <span className="text-[10px] text-zinc-600 tabular-nums">{c.rom_count}</span>}
+              </button>
+            )
+          })}
+        </>
+      )}
     </nav>
   )
 
@@ -511,7 +541,7 @@ export default function Games() {
         <div className="h-[53px] shrink-0 border-b border-border flex items-center px-3">
           {platformsCollapsed
             ? <Joystick size={16} strokeWidth={1.8} className="mx-auto text-muted" />
-            : <span className="text-sm font-semibold text-white truncate">Jeux</span>}
+            : <span className="text-sm font-semibold text-white truncate">{moduleLabel}</span>}
         </div>
         {platformsList(platformsCollapsed)}
         <div className="h-[45px] shrink-0 border-t border-border flex items-center px-3">
@@ -533,7 +563,7 @@ export default function Games() {
           <button onClick={() => setPlatSheetOpen(true)}
             className="md:hidden flex items-center gap-2 h-11 px-3 bg-surface border border-border rounded text-sm text-zinc-200 shrink-0">
             <Gamepad2 size={15} strokeWidth={1.8} />
-            <span className="truncate max-w-[34vw]">{current?.name || 'Consoles'}</span>
+            <span className="truncate max-w-[34vw]">{currentCollection?.name || current?.name || 'Consoles'}</span>
             <ChevronDown size={14} className="text-muted" />
           </button>
           <div className="relative basis-full order-last md:order-none md:basis-auto md:flex-1 md:min-w-[180px] md:max-w-sm">
@@ -552,7 +582,7 @@ export default function Games() {
             </div>
           )}
 
-          {!debouncedQ && (
+          {!debouncedQ && !collectionId && (
             <>
               <GameRow label="Favoris" icon={<Heart size={13} />} games={favorites} named={named} onOpen={setOpened} />
               <GameRow label="Derniers joués" icon={<History size={13} />} named={named} onOpen={setOpened}
@@ -561,7 +591,13 @@ export default function Games() {
           )}
 
           <section aria-label="Jeux">
-            {(!debouncedQ && ((recent?.length ?? 0) > 0 || (favorites?.length ?? 0) > 0)) && <h2 className="text-xs uppercase tracking-widest text-muted mb-2">{current?.name ?? 'Tous les jeux'}</h2>}
+            {(!debouncedQ && !collectionId && ((recent?.length ?? 0) > 0 || (favorites?.length ?? 0) > 0)) && <h2 className="text-xs uppercase tracking-widest text-muted mb-2">{current?.name ?? 'Tous les jeux'}</h2>}
+            {currentCollection && (
+              <div className="mb-3">
+                <h2 className="text-xs uppercase tracking-widest text-muted">Collection · {currentCollection.name}</h2>
+                {currentCollection.description && <p className="text-sm text-muted mt-1 max-w-3xl">{currentCollection.description}</p>}
+              </div>
+            )}
             {loading && items.length === 0 && <PosterSkeletons count={18} />}
             {items.length > 0 && (
               <JustifiedGrid games={items.map(named)} onOpen={setOpened} dim={loading} />

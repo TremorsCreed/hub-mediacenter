@@ -6,7 +6,7 @@ import { db } from '../db'
 // son identité (menu), ses champs de connexion (formulaire généré dans Admin >
 // Modules), un test de santé, et plus tard sa navigation et son lancement.
 //
-// Les catalogues d'origine (Découvrir, IPTV, Jellyfin, LaunchBox, Jeux) sont inscrits
+// Les catalogues d'origine (Découvrir, IPTV, Jellyfin, LaunchBox) sont inscrits
 // ici en « legacy » : le registre connaît leur place dans le menu, mais leurs réglages
 // et leur état vivent encore dans leur code d'origine. Ils migreront un par un.
 
@@ -40,6 +40,9 @@ export interface ModuleDef {
   // Essaie une configuration (celle en base, ou une saisie pas encore enregistrée).
   test?: (config: Record<string, string>) => Promise<{ ok: boolean; detail: string }>
   // Essaie les réglages d'un profil avant de les garder ; `account` = compte reconnu.
+  // Module dont les profils se relient par un autre moyen que des champs (ex. code
+  // d'appairage RomM) : qui est relié, pour le résumé de l'admin. account null = non relié.
+  linkedProfiles?: () => Promise<{ user_id: number; name: string; account: string | null }[]>
   testProfile?: (config: Record<string, string>, own: Record<string, string>) => Promise<{ ok: boolean; detail: string; account?: string }>
 }
 
@@ -48,7 +51,6 @@ const MODULES: ModuleDef[] = [
   { id: 'iptv', label: 'IPTV', description: 'TV en direct, films et séries des sources IPTV.', family: 'live', icon: 'radio', route: '/catalog/iptv', legacy: true, settingsLink: '/admin/credentials' },
   { id: 'plex', label: 'Jellyfin', description: 'Films et séries de la bibliothèque Jellyfin.', family: 'video', icon: 'film', route: '/catalog/plex', product: { name: 'Jellyfin', url: 'https://jellyfin.org', logo: '/logos/jellyfin.svg' }, legacy: true, settingsLink: '/admin/credentials' },
   { id: 'launchbox', label: 'LaunchBox', description: 'Jeux du PC via LaunchBox.', family: 'games', icon: 'gamepad', route: '/catalog/launchbox', product: { name: 'LaunchBox', url: 'https://www.launchbox-app.com' }, legacy: true },
-  { id: 'games', label: 'RomM', description: 'Jeux rétro via RomM et FrontStation.', family: 'games', icon: 'joystick', route: '/catalog/games', product: { name: 'RomM', url: 'https://romm.app', logo: '/logos/romm.svg' }, legacy: true },
 ]
 
 export function registerModule(def: ModuleDef): void {

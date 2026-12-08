@@ -843,6 +843,7 @@ export interface GamePairing {
   user_code: string; verification_url: string; expires_at: number; interval: number; username?: string; error?: string
 }
 export interface GamePlatform { id: number; slug: string; name: string; rom_count: number }
+export interface GameCollection { id: number; name: string; description: string; rom_count: number }
 export interface GameRom {
   id: number; name: string; platform_id: number | null; platform_slug: string; platform_name: string
   cover_small: string | null; cover_large: string | null; summary: string; last_played: string | null
@@ -971,9 +972,11 @@ export const api = {
     pairStatus: (id: string) => gget<GamePairing>(`/games/account/pair/${encodeURIComponent(id)}`),
     unlink: (userId: number) => gsend<{ ok: boolean }>('DELETE', `/games/account/${userId}`),
     platforms: () => gget<GamePlatform[]>('/games/platforms'),
-    roms: (o: { platform_id?: number; q?: string; favorite?: boolean; limit?: number; offset?: number }) => {
+    collections: () => gget<GameCollection[]>('/games/collections'),
+    roms: (o: { platform_id?: number; collection_id?: number; q?: string; favorite?: boolean; limit?: number; offset?: number }) => {
       const p = new URLSearchParams()
       if (o.platform_id != null) p.set('platform_id', String(o.platform_id))
+      if (o.collection_id != null) p.set('collection_id', String(o.collection_id))
       if (o.q) p.set('q', o.q)
       if (o.favorite) p.set('favorite', '1')
       p.set('limit', String(o.limit ?? 48)); p.set('offset', String(o.offset ?? 0))

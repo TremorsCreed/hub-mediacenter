@@ -150,7 +150,7 @@ function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void })
                     disabled={busy !== null}
                     aria-label={`Oublier les réglages de ${m.label}`}
                     title="Oublier les réglages"
-                    onClick={() => { if (confirm(`Oublier les réglages de ${m.label}, clés des profils comprises ?`)) run('remove', async () => { await api.modules.reset(m.id); changed() }) }}
+                    onClick={() => { if (confirm(m.profile_fields.length > 0 ? `Oublier les réglages de ${m.label}, clés des profils comprises ?` : `Oublier les réglages de ${m.label} ? Le catalogue disparaîtra du menu.`)) run('remove', async () => { await api.modules.reset(m.id); changed() }) }}
                     className="ml-auto w-11 h-11 flex items-center justify-center text-zinc-600 hover:text-red-400 transition-colors disabled:opacity-40"
                   >
                     {busy === 'remove' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
@@ -158,14 +158,14 @@ function ModuleCard({ m, onChanged }: { m: AdminModule; onChanged: () => void })
                 )}
               </div>
 
-              {m.configured && m.profile_fields.length > 0 && (
+              {m.configured && m.profiles.length > 0 && (
                 <div className="pt-3 mt-1 border-t border-zinc-800 space-y-1">
                   <h3 className="text-sm font-medium">Profils reliés</h3>
                   <p className="text-xs text-zinc-500">
                     {m.profiles.filter(p => p.configured).length === 0
                       ? "Aucun profil relié pour l'instant."
                       : m.profiles.filter(p => p.configured).map(p => p.account ? `${p.name} (${p.account})` : p.name).join(', ') + '.'}
-                    {' '}Chaque profil se relie avec sa propre clé dans{' '}
+                    {' '}Chaque profil se relie {m.profile_fields.length > 0 ? 'avec sa propre clé' : 'à son propre compte'} dans{' '}
                     <Link to="/admin/profiles" className="text-amber-400 hover:underline">Profils</Link>.
                   </p>
                 </div>

@@ -36,6 +36,7 @@ router.get('/admin', requireAdmin, async (_req, res) => {
         profiles.push({ user_id: Number(u.id), name: String(u.name), configured: def.profileFields.every(f => !f.required || !!pc[f.key]), account: pc._account || null })
       }
     }
+    if (def.linkedProfiles) for (const lp of await def.linkedProfiles()) profiles.push({ user_id: lp.user_id, name: lp.name, configured: !!lp.account, account: lp.account })
     out.push({
       profile_fields: def.profileFields ?? [], profile_help: def.profileHelp ?? null, profiles,
       id: def.id, label: labels[def.id] || def.label, default_label: def.label, product: def.product ?? null, description: def.description, family: def.family, icon: def.icon, route: def.route,

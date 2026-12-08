@@ -1,14 +1,13 @@
 // Client RomM (bibliothèque de jeux) : jeton par profil + appairage par code.
 // Le jeton d'un profil n'est JAMAIS renvoyé au frontend ni écrit dans les logs.
 import { db } from './db'
-
-export const ROMM_URL = (process.env.ROMM_URL || 'https://romm.tremors.tech').replace(/\/+$/, '')
+import { rommUrl } from './modules/romm'
 const CLIENT_VERSION = '1.0.0'
 // Scopes lecture seule : le Hub parcourt le catalogue, FrontStation gère les sauvegardes.
 const SCOPES = ['me.read', 'roms.read', 'platforms.read', 'collections.read', 'assets.read']
 
 export class RommError extends Error {
-  constructor(public code: 'not_linked' | 'token_expired' | 'romm_unreachable' | 'romm_http', public status: number, message?: string) {
+  constructor(public code: 'module_off' | 'not_linked' | 'token_expired' | 'romm_unreachable' | 'romm_http', public status: number, message?: string) {
     super(message ?? code)
   }
 }
@@ -42,12 +41,20 @@ function parseExpiry(v: unknown): number | null {
   return Number.isFinite(t) ? t : null
 }
 
+// Adresse du serveur donnée dans Admin > Modules ; sans elle (ou module éteint), rien ne part.
+export async function rommBase(): Promise<string> {
+  const url = await rommUrl()
+  if (!url) throw new RommError('module_off', 409, 'Le module RomM est éteint ou sans adresse (Admin > Modules)')
+  return url
+}
+
 async function rawFetch(path: string, init: { method?: string; token?: string; body?: unknown; timeoutMs?: number } = {}): Promise<Response> {
   const headers: Record<string, string> = { Accept: 'application/json', 'User-Agent': `HubMediaCenter/${CLIENT_VERSION}` }
   if (init.token) headers.Authorization = `Bearer ${init.token}`
   if (init.body !== undefined) headers['Content-Type'] = 'application/json'
+  const base = await rommBase()
   try {
-    return await fetch(`${ROMM_URL}${path}`, {
+    return await fetch(`${base}${path}`, {
       method: init.method ?? 'GET',
       headers,
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
@@ -123,7 +130,7 @@ export async function startPairing(userId: number, userName: string): Promise<Pa
   if (!j?.device_code || !j?.user_code) throw new RommError('romm_http', 502, 'Réponse d\'appairage RomM inattendue')
 
   const path = String(j.verification_path_complete ?? j.verification_uri_complete ?? '')
-  const verification_url = /^https?:\/\//.test(path) ? path : `${ROMM_URL}${path.startsWith('/') ? '' : '/'}${path}`
+  const verification_url = /^https?:\/\//.test(path) ? path : `${await rommBase()}${path.startsWith('/') ? '' : '/'}${path}`
   const id = `${userId}-${Date.now().toString(36)}`
   const p: Pairing & { device_code: string; timer?: NodeJS.Timeout } = {
     id, user_id: userId, status: 'pending',

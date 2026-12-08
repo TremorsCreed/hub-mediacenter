@@ -23,7 +23,6 @@ const CATALOGS: { key: CatalogKey; label: string; to: string; icon: typeof Compa
   { key: 'iptv', label: 'IPTV', to: '/catalog/iptv', icon: Radio },
   { key: 'plex', label: 'Jellyfin', to: '/catalog/plex', icon: Film },
   { key: 'launchbox', label: 'LaunchBox', to: '/catalog/launchbox', icon: Gamepad2 },
-  { key: 'games', label: 'Jeux', to: '/catalog/games', icon: Joystick },
 ]
 
 // Icônes des modules venus du registre (le serveur donne un nom, l'écran le dessine).
@@ -35,7 +34,7 @@ export default function Layout() {
   const extraModules = allModules.filter(m => !m.legacy && m.available)
   // Nom choisi par l'admin pour un catalogue d'origine (sinon celui de la liste ci-dessus).
   const labelOf = (key: string, fallback: string) => allModules.find(m => m.id === key)?.label ?? fallback
-  const [modules, setModules] = useState<{ plex: boolean; iptv: boolean; discover: boolean; launchbox: boolean; games: boolean }>({ plex: false, iptv: false, discover: false, launchbox: false, games: true })
+  const [modules, setModules] = useState<{ plex: boolean; iptv: boolean; discover: boolean; launchbox: boolean }>({ plex: false, iptv: false, discover: false, launchbox: false })
   const [inboxCount, setInboxCount] = useState(0)
   // Catalogues masqués (réglage global) + mode gestion qui révèle les masqués et
   // épingle les yeux (indispensable sur mobile, où il n'y a pas de survol).
@@ -82,7 +81,7 @@ export default function Layout() {
       fetch('/api/launchbox/platforms').then(r => r.json()).catch(() => []),
     ]).then(([plex, plexAccount, iptv, lbPlatforms]) => {
       // plex = médiathèque Jellyfin ; Découvertes s'appuie encore sur le compte Plex.
-      setModules({ plex: plex.connected, iptv: iptv.length > 0, discover: plexAccount.connected, launchbox: lbPlatforms.length > 0, games: true })
+      setModules({ plex: plex.connected, iptv: iptv.length > 0, discover: plexAccount.connected, launchbox: lbPlatforms.length > 0 })
     })
     refreshModuleList()
   }, [])

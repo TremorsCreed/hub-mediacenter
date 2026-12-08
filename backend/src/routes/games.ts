@@ -9,10 +9,11 @@ import { isConnected, sendPlayCommand } from '../ws'
 import { ensureAwake } from '../wake'
 import { WsPlayCommand } from '../types'
 import {
-  RommError, ROMM_URL, rommGet, rommFetchAsset, accountInfo, unlinkAccount, startPairing, getPairing, cancelPairingsOf, getAccount,
+  RommError, rommGet, rommFetchAsset, accountInfo, unlinkAccount, startPairing, getPairing, cancelPairingsOf, getAccount,
 } from '../romm'
 import { registerRequest, getRequest, failRequest, getAllSessions } from '../frontstation'
 import { isDead, markDead } from '../imageNegCache'
+import { rommUrl } from '../modules/romm'
 
 // Module « Jeux » : catalogue RomM (jeton du profil actif), lancement dans FrontStation
 // sur un appareil, suivi des demandes. Le jeton RomM ne sort jamais d'ici.
@@ -39,7 +40,7 @@ function canManage(req: any, targetUserId: number): boolean {
 router.get('/account', async (req, res) => {
   const uid = userIdOf(req)
   if (uid == null) return res.json({ linked: false })
-  res.json({ ...(await accountInfo(uid)), romm_url: ROMM_URL })
+  res.json({ ...(await accountInfo(uid)), romm_url: await rommUrl() })
 })
 
 router.post('/account/pair', async (req, res) => {
@@ -120,6 +121,7 @@ router.get('/platforms', async (req, res) => {
 
 const ListSchema = z.object({
   platform_id: z.coerce.number().int().optional(),
+  collection_id: z.coerce.number().int().optional(),
   q: z.string().max(100).optional(),
   favorite: z.enum(['1', 'true']).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(48),
@@ -130,9 +132,10 @@ router.get('/roms', async (req, res) => {
   const uid = needProfile(req, res); if (uid == null) return
   const parsed = ListSchema.safeParse(req.query)
   if (!parsed.success) return res.status(400).json({ error: 'paramètres invalides' })
-  const { platform_id, q, favorite, limit, offset } = parsed.data
+  const { platform_id, collection_id, q, favorite, limit, offset } = parsed.data
   const qs = new URLSearchParams({ order_by: 'name', order_dir: 'asc', limit: String(limit), offset: String(offset) })
   if (platform_id != null) qs.set('platform_ids', String(platform_id))
+  if (collection_id != null) qs.set('collection_id', String(collection_id))
   // Favoris du joueur : la collection « Favorites » de RomM, comme FrontStation.
   if (favorite) qs.set('favorite', 'true')
   if (q?.trim()) qs.set('search_term', q.trim())
@@ -144,6 +147,24 @@ router.get('/roms', async (req, res) => {
       offset, limit,
       items: items.map(slimRom).filter(g => !g.hidden),
     })
+  } catch (e) { sendError(res, e) }
+})
+
+// Collections du joueur dans RomM. Les favoris sont aussi une collection : ils ont déjà
+// leur rangée, on ne les répète pas ici.
+router.get('/collections', async (req, res) => {
+  const uid = needProfile(req, res); if (uid == null) return
+  try {
+    const list = await rommGet(uid, '/api/collections')
+    const arr: any[] = Array.isArray(list) ? list : []
+    res.json(arr
+      .filter(c => c.is_favorite !== true)
+      .map(c => ({
+        id: Number(c.id), name: str(c.name) || 'Sans nom', description: str(c.description),
+        rom_count: Number(c.rom_count ?? (Array.isArray(c.rom_ids) ? c.rom_ids.length : 0)) || 0,
+      }))
+      .filter(c => c.rom_count > 0)
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr')))
   } catch (e) { sendError(res, e) }
 })
 
@@ -201,6 +222,8 @@ router.get('/cover', async (req, res) => {
     try { return send(readFileSync(file), existsSync(ctFile) ? readFileSync(ctFile, 'utf-8') : 'image/jpeg') } catch { /* refetch */ }
   }
   if (isDead(hash)) return res.status(404).end()
+  // Module éteint : pas de jaquette, et surtout pas de marque « introuvable » durable.
+  if (!(await rommUrl())) return res.status(404).end()
   let asset = await rommFetchAsset(path)
   if (!asset) {
     const { rows } = await db.execute('SELECT user_id FROM romm_accounts ORDER BY updated_at DESC LIMIT 1')

@@ -108,7 +108,8 @@ async function loadBook(cfg: AbsConfig, id: string): Promise<Book> {
     ...summarize(li),
     narrator: String(md.narratorName ?? names(md.narrators) ?? ''),
     description: String(md.description ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
-    year: md.publishedYear ? String(md.publishedYear) : null,
+    // Audiobookshelf range parfois une date complète dans l'année de parution.
+    year: md.publishedYear ? (String(md.publishedYear).match(/\d{4}/)?.[0] ?? null) : null,
     duration_s: Number(li?.media?.duration ?? tracks.reduce((s, t) => s + t.duration_s, 0)),
     tracks,
     chapters: (li?.media?.chapters ?? []).map((c: any) => ({ start_s: Number(c.start ?? 0), end_s: Number(c.end ?? 0), title: String(c.title ?? '') })),
@@ -283,7 +284,9 @@ router.get('/playlist/:id.m3u', async (req, res) => {
     const qs = `u=${owner}&exp=${encodeURIComponent(String(req.query.exp))}&sig=${encodeURIComponent(String(req.query.sig))}`
     const lines = ['#EXTM3U']
     for (const t of book.tracks.slice(from)) {
-      lines.push(`#EXTINF:${Math.round(t.duration_s)},${book.title} - ${t.title}`)
+      // Titre affiché par le lecteur : le chapitre s'il existe, sinon « Livre, partie N ».
+      const chap = book.chapters.find(c => Math.abs(c.start_s - t.start_s) < 2)?.title
+      lines.push(`#EXTINF:${Math.round(t.duration_s)},${book.title} - ${chap || `partie ${t.index + 1}`}`)
       lines.push(`${hubBase(req)}/api/audiobookshelf/stream/${encodeURIComponent(book.id)}/${t.index}?${qs}`)
     }
     res.setHeader('Content-Type', 'audio/x-mpegurl')

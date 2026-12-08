@@ -34,6 +34,7 @@ export interface ImportResult {
   movies: number
   episodes: number
   hub_added: number
+  fresh_sample?: HistRow[]
   trakt?: { linked: boolean; added_movies: number; added_episodes: number; not_found: number; error?: string }
 }
 const jobs = new Map<number, ImportJob>()
@@ -158,26 +159,48 @@ async function pool<T, R>(list: T[], n: number, fn: (x: T) => Promise<R>, tick?:
 
 type Match = { kind: 'tv' | 'movie'; id: number; exact: boolean } | null
 
-async function search(kind: 'tv' | 'movie', title: string): Promise<Match> {
+// Choix du titre TMDB. Nom identique (titre ou titre original) : parmi les homonymes
+// déjà sortis au premier visionnage, le plus connu (nombre de votes TMDB).
+// Sinon, un nom approchant n'est retenu que s'il ressemble vraiment au titre Netflix
+// (« Love » ne doit pas devenir « The Love Boat ») et qu'il était sorti à cette date.
+async function search(kind: 'tv' | 'movie', title: string, firstWatch: string): Promise<Match> {
   const res: any[] = (await tmdb(`/search/${kind}`, { query: title, include_adult: 'false' })).results || []
   const n = norm(title)
   const keys = kind === 'tv' ? ['name', 'original_name'] : ['title', 'original_title']
-  for (const r of res.slice(0, 8)) if (keys.some(k => norm(r[k]) === n)) return { kind, id: r.id, exact: true }
-  return res.length ? { kind, id: res[0].id, exact: false } : null
+  const dateOf = (r: any) => String((kind === 'tv' ? r.first_air_date : r.release_date) || '')
+  const limit = firstWatch ? addDays(firstWatch, 365) : '9999' // marge : dates de sortie locales tardives
+  const released = (r: any) => !dateOf(r) || dateOf(r) <= limit
+  const exact = res.filter(r => keys.some(k => norm(r[k]) === n))
+  if (exact.length) {
+    const ok = exact.filter(released).sort((a, b) => (b.vote_count ?? 0) - (a.vote_count ?? 0))
+    return { kind, id: (ok[0] ?? exact[0]).id, exact: true }
+  }
+  let best: any = null, score = 0
+  for (const r of res.slice(0, 5)) {
+    if (!released(r)) continue
+    const sc = Math.max(...keys.map(k => similarity(n, norm(r[k]))))
+    if (sc > score) { score = sc; best = r }
+  }
+  return best && score >= 0.75 ? { kind, id: best.id, exact: false } : null
 }
 
-async function resolve(it: Item): Promise<Match> {
-  if (it.kind === 'tv') return search('tv', it.show)
+function addDays(d: string, days: number): string {
+  const t = Date.parse(`${d}T00:00:00Z`)
+  return Number.isFinite(t) ? new Date(t + days * 86400000).toISOString().slice(0, 10) : '9999'
+}
+
+export async function resolve(it: Item, firstWatch = ''): Promise<Match> {
+  if (it.kind === 'tv') return search('tv', it.show, firstWatch)
   if (it.kind === 'movie') {
-    const m = await search('movie', it.show)
+    const m = await search('movie', it.show, firstWatch)
     if (m?.exact) return m
-    const t = await search('tv', it.show)
+    const t = await search('tv', it.show, firstWatch)
     return t?.exact ? t : m
   }
-  const t = await search('tv', it.show)
+  const t = await search('tv', it.show, firstWatch)
   if (t?.exact) return t
   let m: Match = null
-  for (const q of [it.raw.replace(/: /g, ' : '), it.show]) { m = await search('movie', q); if (m?.exact) return m }
+  for (const q of [it.raw.replace(/: /g, ' : '), it.show]) { m = await search('movie', q, firstWatch); if (m?.exact) return m }
   return t ?? m
 }
 
@@ -289,7 +312,8 @@ async function pushTrakt(userId: number, rows: HistRow[]): Promise<NonNullable<I
 }
 
 // ── Orchestration ────────────────────────────────────────────────────────────
-export function startNetflixImport(userId: number, csv: string): ImportJob {
+// dryRun : tout le rapprochement, sans écrire en base ni envoyer à Trakt (contrôle).
+export function startNetflixImport(userId: number, csv: string, opts: { dryRun?: boolean } = {}): ImportJob {
   const cur = jobs.get(userId)
   if (cur?.status === 'running') return cur
   if (!TMDB_KEY) throw new Error("TMDB n'est pas configuré : renseigne TMDB_API_KEY dans la stack du Hub.")
@@ -297,18 +321,23 @@ export function startNetflixImport(userId: number, csv: string): ImportJob {
   if (!items.length) throw new Error('Aucune lecture trouvée dans le fichier.')
   const job: ImportJob = { status: 'running', phase: 'Recherche des titres', done: 0, total: 0, started_at: Date.now() }
   jobs.set(userId, job)
-  run(userId, items, dropped, job).catch(e => { job.status = 'error'; job.error = (e as Error).message })
+  run(userId, items, dropped, job, !!opts.dryRun).catch(e => { job.status = 'error'; job.error = (e as Error).message })
   return job
 }
 
-async function run(userId: number, items: Item[], dropped: number, job: ImportJob): Promise<void> {
+async function run(userId: number, items: Item[], dropped: number, job: ImportJob, dryRun = false): Promise<void> {
   // Titres uniques à rapprocher.
   const keyOf = (i: Item) => `${i.kind}|${i.show}|${i.kind === 'unsure' ? i.raw : ''}`
   const uniq = new Map<string, Item>()
-  for (const i of items) if (!uniq.has(keyOf(i))) uniq.set(keyOf(i), i)
+  const first = new Map<string, string>() // premier visionnage de chaque titre
+  for (const i of items) {
+    const k = keyOf(i)
+    if (!uniq.has(k)) uniq.set(k, i)
+    if (!first.has(k) || i.date < first.get(k)!) first.set(k, i.date)
+  }
   const keys = [...uniq.keys()]
   job.total = keys.length
-  const matches = await pool(keys, 8, k => resolve(uniq.get(k)!), () => job.done++)
+  const matches = await pool(keys, 8, k => resolve(uniq.get(k)!, first.get(k)), () => job.done++)
   const byKey = new Map(keys.map((k, i) => [k, matches[i]]))
 
   const rows: HistRow[] = []
@@ -342,11 +371,13 @@ async function run(userId: number, items: Item[], dropped: number, job: ImportJo
     if (have.has(k) || seen.has(k)) return false
     seen.add(k); return true
   })
-  const hubAdded = await insertHistory(userId, 'netflix', rows)
-  await invalidate(userId)
+  const hubAdded = dryRun ? fresh.length : await insertHistory(userId, 'netflix', rows)
+  if (!dryRun) await invalidate(userId)
 
   let trakt: ImportResult['trakt']
-  if (fresh.length) {
+  if (dryRun) {
+    trakt = { linked: !!(await getTraktAccessToken(userId).catch(() => null)), added_movies: fresh.filter(r => r.kind === 'movie').length, added_episodes: fresh.filter(r => r.kind === 'episode').length, not_found: 0 }
+  } else if (fresh.length) {
     job.phase = 'Envoi vers Trakt'
     try { trakt = await pushTrakt(userId, fresh) } catch (e) { trakt = { linked: true, added_movies: 0, added_episodes: 0, not_found: 0, error: (e as Error).message } }
   } else {
@@ -362,6 +393,7 @@ async function run(userId: number, items: Item[], dropped: number, job: ImportJo
     episodes: rows.filter(r => r.kind === 'episode').length,
     hub_added: hubAdded,
     trakt,
+    ...(dryRun ? { fresh_sample: fresh.slice(0, 80) } : {}),
   }
   job.status = 'done'; job.phase = 'Terminé'
   console.log(`[netflix] import profil ${userId} : ${matched}/${items.length} rapprochées, +${hubAdded} historique Hub, Trakt +${trakt?.added_episodes ?? 0} ép. +${trakt?.added_movies ?? 0} films`)

@@ -17,7 +17,8 @@ export type WakeResult = 'awake' | 'woken' | 'timeout' | 'skipped'
 
 const ANDROID_PLATFORMS = new Set(['android_tv', 'fire_tv', 'shield'])
 const READ_TIMEOUT_MS = 2500     // lecture de l'état (170 ms mesurés sur la Shield en Wi-Fi)
-const WAKE_WAIT_MS = 6000        // attente max du passage à Awake après le WAKEUP
+const RECONNECT_WAIT_MS = 5000   // attente max d'une réponse après un `adb connect`
+const WAKE_WAIT_MS = 6000       // attente max du passage à Awake après le WAKEUP
 const SETTLE_MS = 300            // laisse l'économiseur finir de se fermer
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -39,10 +40,20 @@ async function wake(deviceId: string): Promise<WakeResult> {
   let state = await readWakefulness(serial)
   if (state === null) {
     // Connexion ADB tombée (redémarrage du Hub ou de l'appareil) : on la rétablit une fois.
-    await adb(['connect', serial], 4000)
-    state = await readWakefulness(serial)
+    // Juste après le connect, l'appareil reste quelques instants « offline » le temps de
+    // l'échange de clés : une seule relecture échouait (vu au 1er lancement après un
+    // redéploiement). On relit donc jusqu'à obtenir une réponse.
+    await adb(['connect', serial], 6000)
+    const t = Date.now()
+    while (state === null && Date.now() - t < RECONNECT_WAIT_MS) {
+      await sleep(300)
+      state = await readWakefulness(serial)
+    }
   }
-  if (state === null) return 'skipped'
+  if (state === null) {
+    console.warn(`[wake] ${ip} : ADB ne répond pas, lancement envoyé sans réveil`)
+    return 'skipped'
+  }
   if (state === 'Awake') return 'awake'
 
   const t0 = Date.now()

@@ -1214,5 +1214,21 @@ export const api = {
       post<{ ok: boolean; removed: number }>('/reco/feedback', { kind, tmdb_id, verdict }),
     undoFeedback: (kind: RecoCard['kind'], tmdb_id: number) =>
       del<{ ok: boolean; restored: number }>(`/reco/feedback?kind=${kind}&tmdb_id=${tmdb_id}`),
+    netflixImport: (userId: number, csv: string) => post<NetflixImportJob>('/reco/history/netflix', { user_id: userId, csv }),
+    netflixStatus: (userId: number) => get<NetflixImportJob | null>(`/reco/history/netflix/${userId}`),
   },
+}
+
+export interface NetflixImportJob {
+  status: 'running' | 'done' | 'error'
+  phase: string
+  done: number
+  total: number
+  started_at: number
+  error?: string
+  result?: {
+    rows: number; matched: number; unmatched: number; unmatched_titles: string[]
+    movies: number; episodes: number; hub_added: number
+    trakt?: { linked: boolean; added_movies: number; added_episodes: number; not_found: number; error?: string }
+  }
 }

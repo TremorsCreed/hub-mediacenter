@@ -53,6 +53,7 @@ app.use(cors({ exposedHeaders: ['X-User-Id', 'X-Admin-Token'] }))
 // Import d'historique « Pour toi » : jusqu'à plusieurs milliers de lignes, au-delà de
 // la limite par défaut de 100 Ko. Déclaré avant le parseur global, qui laisse alors passer.
 app.use('/api/reco/history/import', express.json({ limit: '25mb' }))
+app.use('/api/reco/history/netflix', express.json({ limit: '25mb' }))
 app.use(express.json())
 app.use(attachUser) // attache req.userId depuis le header X-User-Id
 

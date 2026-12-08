@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api, User, Device, SpotifyStatus, TraktStatus } from '../api'
 import { useUser, initials } from '../UserContext'
-import { ShieldCheck, Plus, Trash2, Pencil, X, Loader2, Nfc, Music2, Clapperboard, Gamepad2 } from 'lucide-react'
+import { ShieldCheck, Plus, Trash2, Pencil, X, Loader2, Nfc, Music2, Clapperboard, Gamepad2, FileUp } from 'lucide-react'
 import TraktLinkModal from '../components/TraktLinkModal'
 import RommLinkModal from '../components/RommLinkModal'
+import NetflixImportModal from '../components/NetflixImportModal'
 
 // Lecteurs IPTV proposés comme défaut de profil ('' = suit le réglage du device)
 const PLAYERS = [
@@ -44,6 +45,7 @@ export default function Profiles() {
   const [spotify, setSpotify] = useState<SpotifyStatus | null>(null)
   const [trakt, setTrakt] = useState<TraktStatus | null>(null)
   const [traktLink, setTraktLink] = useState<{ userId: number; name: string } | null>(null)
+  const [netflixFor, setNetflixFor] = useState<{ userId: number; name: string; trakt: boolean } | null>(null)
   const [rommLink, setRommLink] = useState<{ userId: number; name: string } | null>(null)
   const [linking, setLinking] = useState<number | null>(null)
   const [devices, setDevices] = useState<Device[]>([])
@@ -207,6 +209,9 @@ export default function Profiles() {
                 <Gamepad2 size={15} />
               </button>
             )}
+            <button onClick={() => setNetflixFor({ userId: u.id, name: u.name, trakt: !!traktFor(u.id) })} className="text-zinc-500 hover:text-red-500 p-1.5 transition-colors" title="Importer l'historique Netflix" aria-label={`Importer l'historique Netflix de ${u.name}`}>
+              <FileUp size={15} />
+            </button>
             {trakt && (
               traktFor(u.id) ? (
                 <button onClick={() => unlinkTrakt(u.id, u.name)} className="text-red-400 hover:text-red-300 p-1.5 transition-colors" title="Délier Trakt">
@@ -296,6 +301,10 @@ export default function Profiles() {
           onClose={() => setRommLink(null)}
           onLinked={() => { setRommLink(null); load() }}
         />
+      )}
+
+      {netflixFor && (
+        <NetflixImportModal userId={netflixFor.userId} name={netflixFor.name} traktLinked={netflixFor.trakt} onClose={() => setNetflixFor(null)} />
       )}
 
       {traktLink && (

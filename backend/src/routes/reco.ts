@@ -10,6 +10,7 @@ import {
   getReco, startCompute, addFeedback, removeFeedback, insertHistory, invalidate, historyStats, dateToMs,
   tmdbReady, TMDB_MISSING_MSG, type HistRow,
 } from '../reco/service'
+import { startNetflixImport, netflixJob } from '../reco/netflixImport'
 
 const router = Router()
 
@@ -106,6 +107,24 @@ router.post('/history/import', requireAdmin, async (req, res) => {
   } catch (e) {
     res.status(500).json({ error: (e as Error).message })
   }
+})
+
+// POST /history/netflix : import en tâche de fond du CSV Netflix d'un profil
+// (« Pour toi » + historique Trakt si le profil est lié). Suivi via GET.
+router.post('/history/netflix', requireAdmin, async (req, res) => {
+  const p = z.object({ user_id: z.coerce.number().int().positive(), csv: z.string().min(10).max(20_000_000) }).safeParse(req.body)
+  if (!p.success) return res.status(400).json({ error: 'Profil et fichier CSV requis.' })
+  try {
+    const { rows } = await db.execute({ sql: 'SELECT id FROM users WHERE id = ?', args: [p.data.user_id] })
+    if (!rows.length) return res.status(404).json({ error: 'Profil introuvable.' })
+    res.json(startNetflixImport(p.data.user_id, p.data.csv))
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message })
+  }
+})
+
+router.get('/history/netflix/:userId', requireAdmin, (req, res) => {
+  res.json(netflixJob(Number(req.params.userId)))
 })
 
 // GET /history/stats : nombre d'éléments par source pour le profil courant.

@@ -24,7 +24,7 @@ export function RecoPosterCard({ card, onOpen }: { card: RecoCard; onOpen: (c: R
   return (
     <button onClick={() => onOpen(card)}
       className="hover-pop group relative w-32 md:w-36 shrink-0 snap-start text-left">
-      <div className="relative w-full aspect-[2/3] bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
+      <div className="poster relative w-full aspect-[2/3] overflow-hidden">
         <Artwork className="w-full h-full object-cover" thumb={card.poster} title={card.title} kind={artKind(card)}
           alt={`Affiche de ${card.title}`} />
         <AvailabilityBadge available={card.available} className="absolute top-1.5 left-1.5" />
@@ -39,7 +39,7 @@ export function RecoPosterCard({ card, onOpen }: { card: RecoCard; onOpen: (c: R
 export function RecoFeaturedCard({ card, onOpen }: { card: RecoCard; onOpen: (c: RecoCard) => void }) {
   return (
     <button onClick={() => onOpen(card)}
-      className="hover-pop group relative shrink-0 snap-start w-[62vw] max-w-[280px] md:w-auto md:max-w-none aspect-[2/3] rounded-xl overflow-hidden border border-zinc-800 hover:border-amber-500/60 bg-zinc-900 text-left transition-colors">
+      className="poster group relative shrink-0 snap-start w-[62vw] max-w-[280px] md:w-auto md:max-w-none aspect-[2/3] overflow-hidden text-left">
       <Artwork className="absolute inset-0 w-full h-full object-cover" thumb={card.poster} title={card.title} kind={artKind(card)}
         alt={`Affiche de ${card.title}`} loading="eager" />
       <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-transparent" />

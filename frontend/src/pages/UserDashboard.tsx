@@ -154,7 +154,7 @@ function GameResumeCard({ g, busy, onPlay }: { g: GameRom; busy: boolean; onPlay
   return (
     <div className="hover-pop group relative w-60 shrink-0 snap-start">
       <button onClick={onPlay} disabled={busy} className="w-full text-left disabled:opacity-50 block">
-        <div className="relative w-full aspect-video bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
+        <div className="poster relative w-full aspect-video overflow-hidden">
           {cover ? (
             <>
               <img src={cover} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-50" />
@@ -578,7 +578,7 @@ export default function UserDashboard() {
               {picks.map(p => (
                 <button key={p.key} onClick={() => openPick(p)}
                   className="hover-pop group relative w-44 shrink-0 snap-start text-left">
-                  <div className="relative w-full aspect-video bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
+                  <div className="poster relative w-full aspect-video overflow-hidden">
                     {p.kind === 'playlist' && !pickImg(p)
                       ? <div className="w-full h-full flex items-center justify-center text-zinc-700"><ListMusic size={26} /></div>
                       : <Artwork variant="backdrop" className="w-full h-full object-cover"
@@ -611,7 +611,7 @@ export default function UserDashboard() {
                   <div key={it.media_key} className="hover-pop group relative w-60 shrink-0 snap-start">
                   <button onClick={() => resumePlay(it)} disabled={busy}
                     className="w-full text-left disabled:opacity-50 block">
-                    <div className="relative w-full aspect-video bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
+                    <div className="poster relative w-full aspect-video overflow-hidden">
                       <Artwork variant="backdrop" className="w-full h-full object-cover"
                         thumb={it.thumb} app={it.app} title={it.title} kind={it.iptv_type}
                         mediaId={it.media_id} mediaUri={it.media_uri} />
@@ -707,7 +707,7 @@ export default function UserDashboard() {
                 return (
                   <div key={`${f.app}:${f.ref_id}`} className="hover-pop group relative w-32 shrink-0 snap-start">
                     <button onClick={() => launchFav(f)} disabled={busy}
-                      className="w-full aspect-[2/3] bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden hover:border-amber-500/60 transition-colors text-left disabled:opacity-50 block">
+                      className="poster w-full aspect-[2/3] overflow-hidden text-left disabled:opacity-50 block">
                       <Artwork className="w-full h-full object-cover"
                         thumb={f.thumb} app={f.app} title={f.title} kind={f.ref_type} />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-end p-2">
@@ -753,7 +753,7 @@ export default function UserDashboard() {
                 return (
                   <button key={it.id} onClick={() => launchPlaylistItem(it)} disabled={busy}
                     className="hover-pop group relative w-32 shrink-0 snap-start text-left disabled:opacity-50">
-                    <div className="relative w-full aspect-[2/3] bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
+                    <div className="poster relative w-full aspect-[2/3] overflow-hidden">
                       <Artwork className="w-full h-full object-cover"
                         thumb={it.thumb} app={it.app} title={it.title} kind={it.ref_type} />
                       <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center">
@@ -798,7 +798,7 @@ export default function UserDashboard() {
                 return (
                   <button key={it.ratingKey} onClick={() => onDeckPlay(it)} disabled={busy}
                     className="hover-pop group relative w-60 shrink-0 snap-start text-left disabled:opacity-50">
-                    <div className="relative w-full aspect-video bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
+                    <div className="poster relative w-full aspect-video overflow-hidden">
                       <Artwork variant="backdrop" className="w-full h-full object-cover"
                         thumb={it.thumb} app="plex" title={it.grandparentTitle ?? it.title} kind="series" />
                       <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center">
@@ -856,7 +856,7 @@ export default function UserDashboard() {
                       } finally { setLaunching(null) }
                     }}
                     className="hover-pop group relative w-44 shrink-0 snap-start text-left">
-                    <div className="relative w-full aspect-video rounded-lg overflow-hidden border border-zinc-800 bg-zinc-900 group-hover:border-amber-500/60 transition-colors">
+                    <div className="poster relative w-full aspect-video overflow-hidden">
                       {/* Bannière Android TV (16:9, comme l'écran d'accueil) ; à défaut,
                           l'icône centrée sur un fond neutre. */}
                       {banner
@@ -913,7 +913,7 @@ export default function UserDashboard() {
             return (
               <button key={`${item.type}-${item.ids?.trakt ?? item.title}-${i}`} onClick={() => discoverPlay(item)}
                 className="hover-pop group relative w-32 shrink-0 snap-start text-left">
-                <div className="relative w-full aspect-[2/3] bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden group-hover:border-amber-500/60 transition-colors">
+                <div className="poster relative w-full aspect-[2/3] overflow-hidden">
                   <Artwork className="w-full h-full object-cover"
                     thumb={item.poster} title={item.title} kind={item.type === 'show' ? 'series' : 'movie'} />
                   <div className="absolute top-1.5 left-1.5 bg-black/65 backdrop-blur-sm rounded px-1.5 py-0.5">

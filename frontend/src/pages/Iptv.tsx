@@ -15,6 +15,7 @@ import { CatalogDndProvider, DraggableMedia } from '../components/CatalogDnd'
 import EpgGuide from '../components/EpgGuide'
 import PinDialog from '../components/PinDialog'
 import VodDetail from '../components/VodDetail'
+import PosterPlayButton from '../components/PosterPlayButton'
 import Toast from '../components/Toast'
 import { useModalA11y } from '../useModalA11y'
 import { PosterSkeletons, ChannelSkeletons } from '../components/Skeleton'
@@ -573,7 +574,7 @@ export default function Iptv() {
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-4 md:gap-5">
               {streams.map(s => (
                 <DraggableMedia
                   key={s.stream_id}
@@ -584,7 +585,7 @@ export default function Iptv() {
                   <button
                     onClick={() => s.type === 'vod' ? setVodDetail(s) : play(s)}
                     disabled={launching === s.stream_id}
-                    className="w-full aspect-[2/3] bg-zinc-900 border border-zinc-800 rounded overflow-hidden hover:border-amber-500/60 transition active:scale-[0.97] text-left disabled:opacity-50 block"
+                    className="poster w-full aspect-[2/3] overflow-hidden active:scale-[0.97] text-left disabled:opacity-50 block"
                   >
                     {s.logo ? (
                       <img src={api.iptv.imageUrl(s.logo)} alt={s.name} loading="lazy" className="w-full h-full object-cover" onError={e => { e.currentTarget.style.display = 'none' }} />
@@ -606,6 +607,9 @@ export default function Iptv() {
                       </div>
                     )}
                   </button>
+                  {s.type === 'vod' && launching !== s.stream_id && (
+                    <PosterPlayButton onPlay={() => play(s)} disabled={launching === s.stream_id} label={s.name} />
+                  )}
                   <FavoriteButton
                     fav={{ app: 'iptv', ref_id: s.stream_id, ref_type: s.type, title: s.name, thumb: s.logo }}
                     className="reveal absolute top-2 right-2 w-7 h-7"

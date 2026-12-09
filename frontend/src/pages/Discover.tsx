@@ -237,12 +237,12 @@ export default function Discover() {
         </div>
       )}
 
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-4 md:gap-5">
         {results.map(item => (
           <button
             key={item.guid}
             onClick={() => openItem(item)}
-            className="group relative aspect-[2/3] bg-zinc-900 border border-zinc-800 rounded overflow-hidden hover:border-amber-500/60 transition-colors text-left"
+            className="poster group relative aspect-[2/3] overflow-hidden text-left"
           >
             {item.thumb ? (
               <img

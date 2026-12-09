@@ -6,6 +6,7 @@ import { usePersistentDevice } from '../usePersistentDevice'
 import { usePersistedState } from '../usePersistedState'
 import { Search, Play, Loader2, AlertCircle, RotateCcw, ChevronLeft, ChevronRight, X, ChevronDown, Check, Film, Tv, Music, Image, Library, Info, MonitorPlay } from 'lucide-react'
 import PlexMovieDetail from '../components/PlexMovieDetail'
+import PosterPlayButton from '../components/PosterPlayButton'
 import FavoriteButton from '../components/FavoriteButton'
 import WatchedButton from '../components/WatchedButton'
 import CurrentButton from '../components/CurrentButton'
@@ -456,7 +457,7 @@ export default function Plex() {
         <OnDeckRow items={onDeck} play={play} launching={launching} />
       )}
 
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-4 md:gap-5">
         {items.map(item => {
           const inProgress = (item.viewOffset ?? 0) > 0
           const pct = progressPct(item)
@@ -470,7 +471,7 @@ export default function Plex() {
               <button
                 onClick={() => item.type === 'movie' ? setMovieItem(item) : play(item, { resume: inProgress })}
                 disabled={launching === item.ratingKey}
-                className="relative aspect-[2/3] w-full bg-zinc-900 border border-zinc-800 rounded overflow-hidden hover:border-amber-500/60 transition active:scale-[0.97] text-left disabled:opacity-50 block"
+                className="poster relative aspect-[2/3] w-full overflow-hidden active:scale-[0.97] text-left disabled:opacity-50 block"
               >
                 {item.thumb ? (
                   <img src={api.plex.imageUrl(item.thumb)} alt={item.title} loading="lazy"
@@ -503,6 +504,10 @@ export default function Plex() {
                   </div>
                 )}
               </button>
+
+              {item.type === 'movie' && launching !== item.ratingKey && (
+                <PosterPlayButton onPlay={() => play(item, { resume: inProgress })} resume={inProgress} label={item.title} />
+              )}
 
               <FavoriteButton
                 fav={{ app: 'plex', ref_id: item.ratingKey, ref_type: item.type, title: item.title, thumb: item.thumb }}

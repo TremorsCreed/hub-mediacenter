@@ -639,6 +639,17 @@ export async function initDb() {
     expires_at BIGINT NOT NULL
   )`)
 
+  // Installations de FrontStation vues par la route de mise à jour (une ligne par machine).
+  await db.execute(`CREATE TABLE IF NOT EXISTS frontstation_installs (
+    install_id TEXT PRIMARY KEY,
+    name TEXT,
+    version TEXT,
+    engine TEXT,
+    ip TEXT,
+    first_seen BIGINT NOT NULL DEFAULT 0,
+    last_seen BIGINT NOT NULL DEFAULT 0
+  )`)
+
   // Packages lançables installés sur chaque device (JSON), pour la rangée « Applications ».
   try { await db.execute('ALTER TABLE devices ADD COLUMN IF NOT EXISTS apps TEXT') } catch {}
 

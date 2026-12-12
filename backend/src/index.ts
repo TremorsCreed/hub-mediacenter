@@ -39,6 +39,7 @@ import artworkRouter from './routes/artwork'
 import appsRouter from './routes/apps'
 import gamesRouter from './routes/games'
 import frontstationRouter from './routes/frontstation'
+import frontstationUpdateRouter from './routes/frontstation-update'
 import recoRouter from './routes/reco'
 import adminRouter from './routes/admin'
 import { startJellyfinNow } from './jellyfinNow'
@@ -96,6 +97,7 @@ app.use('/api/artwork', artworkRouter)
 app.use('/api/apps', appsRouter)
 app.use('/api/games', gamesRouter)
 app.use('/api/homeassistant', homeAssistantRouter)
+app.use('/api/frontstation/update', frontstationUpdateRouter)
 app.use('/api/frontstation', frontstationRouter)
 app.use('/api/reco', recoRouter)
 app.use('/api/admin', requireAdmin, adminRouter)
